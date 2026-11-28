@@ -1,6 +1,6 @@
 import { difficulty, difficultyLevel, routeDays, filterLibrary, routeView, routeCamera, parseLocation } from './route.js';
 import { normalizeRoute, parseGeoJSON, parseGPX, analyze, coloredGeoJSON, exportGPX, findMaxMetricPoint } from './route.js';
-import { DEFAULT_ELEVATION_WINDOW, numberOrNull } from './route.js';
+import { DEFAULT_ELEVATION_WINDOW, DEFAULT_ELEVATION_THRESHOLD, elevationGain } from './route.js';
 import { replayTimeline, replayFrame, replayPhotos, replayHeading, replayCameraBearing } from './route.js';
 import { DEM_TILES, fillElevation } from './elevation.js';
 import { parseExif, matchPhotoToTrack, compressImage } from './exif.js';
@@ -106,6 +106,7 @@ function updateRoute(next) {
   metric('stat-distance',stats.distance/1000,'km',2);
   metric('stat-ascent',stats.ascent,'m'); metric('stat-descent',stats.descent,'m');
   metric('stat-elevation-window',route.elevationWindow ?? DEFAULT_ELEVATION_WINDOW,'m');
+  metric('stat-elevation-threshold',route.elevationThreshold ?? DEFAULT_ELEVATION_THRESHOLD,'m');
   metric('stat-max',stats.max,'m'); metric('stat-min',stats.min,'m');
   $('stat-duration').textContent = stats.duration ? `${Math.floor(stats.duration/3600000)}h ${Math.floor(stats.duration/60000)%60}m` : '—';
   $('stats-note').hidden = !stats.partialElevation;
@@ -1296,11 +1297,39 @@ function clearSelection() {
 for(const [id,kind] of [['routes-tab','route'],['records-tab','record'],['map-tab','map']]) $(id).addEventListener('click',()=>{tab=kind;renderLibrary();});
 $('search').addEventListener('input',renderLibrary);
 $('import-kind').addEventListener('change',()=>{$('import-parent-field').hidden=$('import-kind').value!=='record';});
+const windowSlider=$('item-elevation-window'), thresholdSlider=$('item-elevation-threshold');
+const windowSliderMax=Number(windowSlider.max), thresholdSliderMax=Number(thresholdSlider.max);
+function renderElevationPreview() {
+  const windowMeters=windowSlider.valueAsNumber, thresholdMeters=thresholdSlider.valueAsNumber;
+  $('elevation-window-value').value=format(windowMeters,'米');
+  $('elevation-threshold-value').value=format(thresholdMeters,'米');
+  windowSlider.setAttribute('aria-valuetext',$('elevation-window-value').value);
+  thresholdSlider.setAttribute('aria-valuetext',$('elevation-threshold-value').value);
+  const preview=stats.ascent == null ? stats : elevationGain(stats.points,windowMeters,thresholdMeters);
+  metric('preview-ascent',preview.ascent,'m');
+  metric('preview-descent',preview.descent,'m');
+}
+$('elevation-editor').addEventListener('input',renderElevationPreview);
+$('reset-elevation').addEventListener('click',()=>{
+  windowSlider.value=DEFAULT_ELEVATION_WINDOW;
+  thresholdSlider.value=DEFAULT_ELEVATION_THRESHOLD;
+  renderElevationPreview();
+});
 $('open-edit').addEventListener('click',()=>{
   if(!selected || sharePrefix)return;
   renderParentOptions();$('item-name').value=selected.name;$('item-notes').value=selected.notes;
   $('item-days').value=selected.track.days ?? '';$('item-parent').value=selected.route_id ?? '';
-  $('item-elevation-window').value=selected.track.elevationWindow ?? '';
+  const windowMeters=selected.track.elevationWindow ?? DEFAULT_ELEVATION_WINDOW;
+  const thresholdMeters=selected.track.elevationThreshold ?? DEFAULT_ELEVATION_THRESHOLD;
+  windowSlider.max=Math.max(windowSliderMax,windowMeters);
+  thresholdSlider.max=Math.max(thresholdSliderMax,thresholdMeters);
+  windowSlider.value=windowMeters;
+  thresholdSlider.value=thresholdMeters;
+  $('elevation-window-max').textContent=format(Number(windowSlider.max),'米');
+  $('elevation-threshold-max').textContent=format(Number(thresholdSlider.max),'米');
+  $('elevation-preview-note').hidden=!stats.partialElevation;
+  $('elevation-preview-note').textContent=stats.ascent == null ? '缺少连续海拔数据。' : '部分轨迹缺少海拔，结果仅含已知路段。';
+  renderElevationPreview();
   $('parent-field').hidden=selected.kind!=='record';$('edit-error').hidden=true;
   $('edit-title').textContent=selected.kind==='record'?'编辑记录':'编辑路线';
   $('edit-dialog').showModal();
@@ -1314,13 +1343,18 @@ $('edit-item').addEventListener('submit',async event=>{
   try {
     const id=selected.id;
     const requestedDays=$('item-days').value===''?null:Number($('item-days').value);
-    const elevationWindow=numberOrNull($('item-elevation-window').value);
+    const elevationWindow=windowSlider.valueAsNumber, elevationThreshold=thresholdSlider.valueAsNumber;
     const saved=await api(`/api/items/${id}`,{method:'PATCH',body:{
-      name:$('item-name').value,notes:$('item-notes').value,kind:selected.kind,days:requestedDays,elevationWindow,
+      name:$('item-name').value,notes:$('item-notes').value,kind:selected.kind,days:requestedDays,
+      elevationWindow:elevationWindow===DEFAULT_ELEVATION_WINDOW ? null : elevationWindow,
+      elevationThreshold:elevationThreshold===DEFAULT_ELEVATION_THRESHOLD ? null : elevationThreshold,
       route_id:selected.kind==='record' && $('item-parent').value ? Number($('item-parent').value) : null
     }});
     if((saved.track.days ?? null)!==requestedDays)throw new Error('天数未保存：请重启后端服务后重试。');
-    if((saved.track.elevationWindow ?? null)!==elevationWindow)throw new Error('请在后端加载新版后重新保存海拔平滑窗口。');
+    if((saved.track.elevationWindow ?? DEFAULT_ELEVATION_WINDOW)!==elevationWindow ||
+       (saved.track.elevationThreshold ?? DEFAULT_ELEVATION_THRESHOLD)!==elevationThreshold) {
+      throw new Error('请在后端加载新版后重新保存海拔设置。');
+    }
     await refreshLibrary();if(selected?.id===id) await selectItem(id);
     $('edit-dialog').close();notify('修改已保存');
   } catch(error) {$('edit-error').textContent=error.message;$('edit-error').hidden=false;}

@@ -5,6 +5,8 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+ELEVATION_SETTINGS = {'elevationWindow': '海拔平滑窗口', 'elevationThreshold': '高差门槛'}
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
  id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('route','record')),
@@ -118,10 +120,11 @@ def validate_track(track):
     days = track.get('days')
     if days is not None and (type(days) is not int or not 1 <= days <= 3650):
         raise ValueError('天数须为 1～3650 的整数')
-    window = track.get('elevationWindow')
-    if window is not None and (type(window) is not int or not 0 <= window < 2**53):
-        raise ValueError('海拔平滑窗口须为非负整数米，或留空使用默认值')
-    return {'days': days, 'elevationWindow': window, 'segments': clean, 'system': track['system'],
+    elevation = {key: track.get(key) for key in ELEVATION_SETTINGS}
+    for key, value in elevation.items():
+        if value is not None and (type(value) is not int or not 0 <= value < 2**53):
+            raise ValueError(f'{ELEVATION_SETTINGS[key]}须为非负整数米')
+    return {'days': days, **elevation, 'segments': clean, 'system': track['system'],
             'demFilled': bool(track.get('demFilled'))}
 
 
@@ -161,9 +164,10 @@ def save(db, data, item_id=None):
     if 'track' in data:
         updated = validate_track(data['track'])
         # Elevation filling may send points from an older copy of the track.
-        updated['elevationWindow'] = json.loads(track).get('elevationWindow')
+        previous = json.loads(track)
+        updated.update({key: previous.get(key) for key in ELEVATION_SETTINGS})
         track = json.dumps(updated, ensure_ascii=False)
-    settings = {key: data[key] for key in ('days', 'elevationWindow') if key in data}
+    settings = {key: data[key] for key in ('days', *ELEVATION_SETTINGS) if key in data}
     if settings:
         updated = json.loads(track)
         updated.update(settings)

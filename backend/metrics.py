@@ -2,11 +2,12 @@
 import math
 
 DEFAULT_ELEVATION_WINDOW = 100
+DEFAULT_ELEVATION_THRESHOLD = 10
 
 
-def elevation_gain(points, window_m=None):
-    # shortcut: use a fixed 10 m threshold until sensor accuracy is available.
+def elevation_gain(points, window_m=None, threshold_m=None):
     radius = (DEFAULT_ELEVATION_WINDOW if window_m is None else window_m) / 2
+    threshold = DEFAULT_ELEVATION_THRESHOLD if threshold_m is None else threshold_m
     ascent = descent = 0
     start = 0
     while start < len(points):
@@ -32,7 +33,7 @@ def elevation_gain(points, window_m=None):
                 if i not in (start, end - 1):
                     smoothed = height_sum / (right - left)
             rise = smoothed - baseline
-            if abs(rise) >= 10 or i == end - 1:
+            if abs(rise) >= threshold or i == end - 1:
                 ascent += max(0, rise)
                 descent += max(0, -rise)
                 baseline = smoothed
@@ -69,7 +70,7 @@ def summarize(track):
                 timed_distance += length
                 if length / elapsed * 3600 >= 1:
                     moving += elapsed
-    ascent, descent = elevation_gain(profile, track.get('elevationWindow'))
+    ascent, descent = elevation_gain(profile, track.get('elevationWindow'), track.get('elevationThreshold'))
     inferred_days = max(1, math.ceil((max(times)-min(times))/86400000)) if times else 1
     days = track.get('days') or inferred_days
     complete = known_edges == edges and known_edges > 0

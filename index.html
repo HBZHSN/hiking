@@ -114,7 +114,7 @@
         <div><span>累计下降</span><strong id="stat-descent">—</strong></div><div><span>最高海拔</span><strong id="stat-max">—</strong></div><div><span>最低海拔</span><strong id="stat-min">—</strong></div>
         <div><span>移动时长</span><strong id="stat-moving">—</strong></div><div><span>平均速度</span><strong id="stat-speed">—</strong></div>
         <div><span>平均 / 最高心率</span><strong id="stat-hr">—</strong></div><div><span>平均步频</span><strong id="stat-cad">—</strong></div>
-        <div><span>海拔平滑窗口</span><strong id="stat-elevation-window">—</strong></div>
+        <div><span>海拔平滑窗口</span><strong id="stat-elevation-window">—</strong></div><div><span>高差门槛</span><strong id="stat-elevation-threshold">—</strong></div>
       </div></details>
       <p class="hint" id="stats-note" hidden></p>
     </div>
@@ -178,8 +178,25 @@
   <form id="edit-item">
     <fieldset id="edit-fields"><label for="item-name">名称</label><input id="item-name" required maxlength="160">
     <div class="form-row"><div><label for="item-days">天数</label><input id="item-days" type="number" min="1" max="3650" step="1" placeholder="自动计算"></div><div id="parent-field"><label for="item-parent">关联路线</label><select id="item-parent"></select></div></div>
-    <label for="item-elevation-window">海拔平滑窗口（米）</label><input id="item-elevation-window" type="number" min="0" max="9007199254740991" step="1" inputmode="numeric" placeholder="100" aria-describedby="elevation-window-hint">
-    <div class="hint" id="elevation-window-hint">留空使用默认 100 米，填 0 关闭窗口平滑。</div>
+    <section id="elevation-editor" class="elevation-editor" aria-labelledby="elevation-editor-title">
+      <div class="elevation-editor-heading"><h3 id="elevation-editor-title">海拔统计预览</h3><button id="reset-elevation" type="button" class="quiet">恢复默认</button></div>
+      <div class="elevation-preview" aria-live="polite" aria-atomic="true">
+        <div><span><span class="elevation-arrow" aria-hidden="true">↑</span> 累计爬升</span><strong id="preview-ascent">—</strong></div>
+        <div><span><span class="elevation-arrow" aria-hidden="true">↓</span> 累计下降</span><strong id="preview-descent">—</strong></div>
+      </div>
+      <p id="elevation-preview-note" class="hint" hidden></p>
+      <div class="elevation-slider">
+        <div class="elevation-slider-heading"><label for="item-elevation-window">海拔平滑窗口</label><output id="elevation-window-value" for="item-elevation-window" aria-live="off"></output></div>
+        <input id="item-elevation-window" type="range" min="0" max="500" step="1" aria-describedby="elevation-slider-hint">
+        <div class="elevation-slider-scale" aria-hidden="true"><span>0 米</span><span id="elevation-window-max"></span></div>
+      </div>
+      <div class="elevation-slider">
+        <div class="elevation-slider-heading"><label for="item-elevation-threshold">高差门槛</label><output id="elevation-threshold-value" for="item-elevation-threshold" aria-live="off"></output></div>
+        <input id="item-elevation-threshold" type="range" min="0" max="50" step="1" aria-describedby="elevation-slider-hint">
+        <div class="elevation-slider-scale" aria-hidden="true"><span>0 米</span><span id="elevation-threshold-max"></span></div>
+      </div>
+      <p id="elevation-slider-hint" class="hint">0 米关闭对应滤波。</p>
+    </section>
     <label for="item-notes">备注</label><textarea id="item-notes" rows="4" maxlength="10000"></textarea>
     <p id="edit-error" class="form-error" role="alert" hidden></p>
     <div class="dialog-footer"><button type="button" id="delete-item" class="danger quiet">删除此项</button><button type="submit" id="save-item" class="primary">保存修改</button></div></fieldset>

@@ -606,6 +606,25 @@ dialog label{margin:16px 0 7px}
 .dialog-footer{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:24px}
 .dialog-footer .danger{margin-right:auto}
 .form-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:16px}
+.elevation-editor{margin-top:16px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:#f6f9f3}
+.elevation-editor-heading,.elevation-slider-heading,.elevation-slider-scale{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.elevation-editor-heading h3{margin:0;font-size:14px;font-weight:650}
+.elevation-editor-heading button{padding:5px 7px;color:var(--green);font-size:12px}
+.elevation-preview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0 12px}
+.elevation-preview>div{padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--green)}
+.elevation-preview>div+div{color:#27636b}
+.elevation-preview>div>span{display:block;color:var(--muted);font-size:12px}
+.elevation-arrow{color:inherit;font-weight:750}
+.elevation-preview strong{display:block;font-size:22px;line-height:1.35;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.elevation-preview small{margin-left:4px;font-size:11px;font-weight:600}
+.elevation-slider+.elevation-slider{margin-top:10px}
+.elevation-slider-heading{flex-wrap:wrap}
+.elevation-slider-heading label{margin:0;color:inherit;font-weight:600}
+.elevation-slider-heading output{font-size:12px;font-weight:650;color:var(--green);font-variant-numeric:tabular-nums}
+.elevation-slider input{display:block;width:100%;height:28px;margin:0;cursor:pointer}
+.elevation-slider-scale{color:var(--muted);font-size:11px;line-height:1.3}
+#elevation-slider-hint{margin:8px 0 0}
+#elevation-preview-note{margin:-5px 0 10px}
 .form-error{margin:14px 0 0;padding:10px 12px;background:#fff1ed;border-radius:10px;font-size:13px;color:#a43c31;overflow-wrap:anywhere}
 .drop-zone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;position:relative;padding:24px 16px!important;min-height:160px;margin:0!important;background:#f4f8f1;border:1.5px dashed #9bb492;border-radius:14px;cursor:pointer;text-align:center;transition:background .16s,border-color .16s}
 .drop-zone strong{max-width:100%;overflow-wrap:anywhere;color:var(--green);font-size:14px}.drop-zone span{font-size:11px}

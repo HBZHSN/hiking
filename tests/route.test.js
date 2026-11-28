@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { wgsToGcj, gcjToWgs, toWgs } from '../js/coordinates.js';
-import { normalizeRoute, parseGeoJSON, analyze, distance, findMaxMetricPoint } from '../js/route.js';
+import { normalizeRoute, parseGeoJSON, analyze, distance, findMaxMetricPoint, elevationGain } from '../js/route.js';
 import { tilePosition, decodeTerrarium } from '../js/elevation.js';
 
 const near = (a,b,tolerance=1e-6) => assert.ok(Math.abs(a-b)<tolerance,`${a} is not near ${b}`);
@@ -54,15 +54,16 @@ test('elevation gain filters jitter, retains gradual climbs and resets at gaps',
     assert.deepEqual(stats.points.map(p => p.ele),segments.flat());
   }
 });
-test('distance smoothing uses the selected window and zero skips averaging at the same distance',() => {
-  const heights=[...Array(10).fill(100),140,...Array(10).fill(100)];
-  const route=normalizeRoute({segments:[heights.map((ele,i) => [119+(i===11?10:i)/10000,30,ele])]});
+test('elevation preview and saved stats use both filters, including zero at duplicate points',() => {
+  const heights=[100,108,100,140,100,100];
+  const route=normalizeRoute({segments:[heights.map((ele,i) => [119+(i===4?3:i)/10000,30,ele])]});
   const stats=analyze(route);
   assert.equal(stats.ascent,0);assert.equal(stats.descent,0);assert.equal(stats.max,140);
   assert.deepEqual(stats.points.map(p => p.ele),heights);
-  for (const [elevationWindow,gain] of [[10,20],[0,40]]) {
-    const custom=analyze({...route,elevationWindow});
+  for (const [elevationWindow,elevationThreshold,gain] of [[10,null,20],[0,null,40],[10,0,28],[0,0,48]]) {
+    const custom=analyze({...route,elevationWindow,elevationThreshold});
     assert.equal(custom.ascent,gain);assert.equal(custom.descent,gain);
+    assert.deepEqual(elevationGain(stats.points,elevationWindow,elevationThreshold),{ascent:gain,descent:gain});
     assert.deepEqual(custom.points.map(p => p.ele),heights);
   }
 });

@@ -2,6 +2,7 @@ import { toWgs } from './coordinates.js';
 
 export const MAX_POINTS = 50000;
 export const DEFAULT_ELEVATION_WINDOW = 100;
+export const DEFAULT_ELEVATION_THRESHOLD = 10;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 export const numberOrNull = value => value == null || String(value).trim() === '' ? null : (Number.isFinite(Number(value)) ? Number(value) : null);
 
@@ -72,9 +73,10 @@ export function distance(a,b) {
   return 6371008.8*2*Math.asin(Math.sqrt(Math.min(1,h)));
 }
 
-function elevationGain(points, windowMeters) {
-  // Keep the smoothing and 10 m threshold in sync with backend/metrics.py.
+export function elevationGain(points, windowMeters, thresholdMeters) {
+  // Keep the smoothing and threshold in sync with backend/metrics.py.
   const radius=(windowMeters ?? DEFAULT_ELEVATION_WINDOW)/2;
+  const threshold=thresholdMeters ?? DEFAULT_ELEVATION_THRESHOLD;
   let ascent=0, descent=0, start=0;
   while (start < points.length) {
     if (points[start].ele == null) { start++; continue; }
@@ -90,7 +92,7 @@ function elevationGain(points, windowMeters) {
         if (i!==start && i!==end-1) smoothed=heightSum/(right-left);
       }
       const rise=smoothed-baseline;
-      if (Math.abs(rise)>=10 || i===end-1) {
+      if (Math.abs(rise)>=threshold || i===end-1) {
         ascent+=Math.max(0,rise); descent+=Math.max(0,-rise);
         baseline=smoothed;
       }
@@ -126,7 +128,7 @@ export function analyze(route) {
     if (p.ele != null) { min = Math.min(min,p.ele); max = Math.max(max,p.ele); known++; }
     points.push({...p, distance:total, slope, speed, segment:segmentIndex, start:i === 0});
   }));
-  const {ascent,descent}=elevationGain(points,route.elevationWindow);
+  const {ascent,descent}=elevationGain(points,route.elevationWindow,route.elevationThreshold);
   const heart = points.map(p => p.hr).filter(v => finite(v) && v > 0);
   const cadence = points.map(p => p.cad).filter(v => finite(v) && v >= 0);
   return { points, moving, hrMean:heart.length ? heart.reduce((a,b)=>a+b,0)/heart.length : null, hrMax:heart.length ? Math.max(...heart) : null, cadMean:cadence.length ? cadence.reduce((a,b)=>a+b,0)/cadence.length : null, distance:total, ascent:elevationEdges ? ascent : null, descent:elevationEdges ? descent : null,
