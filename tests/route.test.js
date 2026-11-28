@@ -54,12 +54,17 @@ test('elevation gain filters jitter, retains gradual climbs and resets at gaps',
     assert.deepEqual(stats.points.map(p => p.ele),segments.flat());
   }
 });
-test('distance smoothing removes a brief elevation spike without changing recorded heights',() => {
+test('distance smoothing uses the selected window and zero skips averaging at the same distance',() => {
   const heights=[...Array(10).fill(100),140,...Array(10).fill(100)];
-  const route=normalizeRoute({segments:[heights.map((ele,i) => [119+i/10000,30,ele])]});
+  const route=normalizeRoute({segments:[heights.map((ele,i) => [119+(i===11?10:i)/10000,30,ele])]});
   const stats=analyze(route);
   assert.equal(stats.ascent,0);assert.equal(stats.descent,0);assert.equal(stats.max,140);
   assert.deepEqual(stats.points.map(p => p.ele),heights);
+  for (const [elevationWindow,gain] of [[10,20],[0,40]]) {
+    const custom=analyze({...route,elevationWindow});
+    assert.equal(custom.ascent,gain);assert.equal(custom.descent,gain);
+    assert.deepEqual(custom.points.map(p => p.ele),heights);
+  }
 });
 test('reject malformed coordinates, projected data and oversized tracks',() => {
   for (const point of [[null,0],['114',27],[NaN,27],[114,91],[114,27,'800'],[114,27,Infinity]]) {

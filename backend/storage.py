@@ -118,7 +118,11 @@ def validate_track(track):
     days = track.get('days')
     if days is not None and (type(days) is not int or not 1 <= days <= 3650):
         raise ValueError('天数须为 1～3650 的整数')
-    return {'days': days, 'segments': clean, 'system': track['system'], 'demFilled': bool(track.get('demFilled'))}
+    window = track.get('elevationWindow')
+    if window is not None and (type(window) is not int or not 0 <= window < 2**53):
+        raise ValueError('海拔平滑窗口须为非负整数米，或留空使用默认值')
+    return {'days': days, 'elevationWindow': window, 'segments': clean, 'system': track['system'],
+            'demFilled': bool(track.get('demFilled'))}
 
 
 def fields(data):
@@ -153,10 +157,16 @@ def save(db, data, item_id=None):
         raise LookupError('条目不存在')
     if kind != old['kind']:
         raise ValueError('不能更改条目类型')
-    track = json.dumps(validate_track(data['track']), ensure_ascii=False) if 'track' in data else old['track']
-    if 'days' in data:
+    track = old['track']
+    if 'track' in data:
+        updated = validate_track(data['track'])
+        # Elevation filling may send points from an older copy of the track.
+        updated['elevationWindow'] = json.loads(track).get('elevationWindow')
+        track = json.dumps(updated, ensure_ascii=False)
+    settings = {key: data[key] for key in ('days', 'elevationWindow') if key in data}
+    if settings:
         updated = json.loads(track)
-        updated['days'] = data['days']
+        updated.update(settings)
         track = json.dumps(validate_track(updated), ensure_ascii=False)
     db.execute('UPDATE items SET name=?,notes=?,route_id=?,track=? WHERE id=?', (name, notes, route_id, track, item_id))
     return item_id

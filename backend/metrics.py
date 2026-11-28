@@ -1,9 +1,12 @@
 """Small library summaries; track points stay on the detail endpoint."""
 import math
 
+DEFAULT_ELEVATION_WINDOW = 100
 
-def elevation_gain(points):
-    # shortcut: unknown sensor quality uses fixed 100 m/10 m filtering; use accuracy metadata when available.
+
+def elevation_gain(points, window_m=None):
+    # shortcut: use a fixed 10 m threshold until sensor accuracy is available.
+    radius = (DEFAULT_ELEVATION_WINDOW if window_m is None else window_m) / 2
     ascent = descent = 0
     start = 0
     while start < len(points):
@@ -18,13 +21,16 @@ def elevation_gain(points):
         baseline = points[start][1]
         for i in range(start, end):
             distance, height, _ = points[i]
-            while right < end and points[right][0] <= distance + 50:
-                height_sum += points[right][1]
-                right += 1
-            while points[left][0] < distance - 50:
-                height_sum -= points[left][1]
-                left += 1
-            smoothed = height if i in (start, end - 1) else height_sum / (right - left)
+            smoothed = height
+            if radius:
+                while right < end and points[right][0] <= distance + radius:
+                    height_sum += points[right][1]
+                    right += 1
+                while points[left][0] < distance - radius:
+                    height_sum -= points[left][1]
+                    left += 1
+                if i not in (start, end - 1):
+                    smoothed = height_sum / (right - left)
             rise = smoothed - baseline
             if abs(rise) >= 10 or i == end - 1:
                 ascent += max(0, rise)
@@ -63,7 +69,7 @@ def summarize(track):
                 timed_distance += length
                 if length / elapsed * 3600 >= 1:
                     moving += elapsed
-    ascent, descent = elevation_gain(profile)
+    ascent, descent = elevation_gain(profile, track.get('elevationWindow'))
     inferred_days = max(1, math.ceil((max(times)-min(times))/86400000)) if times else 1
     days = track.get('days') or inferred_days
     complete = known_edges == edges and known_edges > 0

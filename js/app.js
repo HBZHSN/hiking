@@ -1,5 +1,6 @@
 import { difficulty, difficultyLevel, routeDays, filterLibrary, routeView, routeCamera, parseLocation } from './route.js';
 import { normalizeRoute, parseGeoJSON, parseGPX, analyze, coloredGeoJSON, exportGPX, findMaxMetricPoint } from './route.js';
+import { DEFAULT_ELEVATION_WINDOW, numberOrNull } from './route.js';
 import { replayTimeline, replayFrame, replayPhotos, replayHeading, replayCameraBearing } from './route.js';
 import { DEM_TILES, fillElevation } from './elevation.js';
 import { parseExif, matchPhotoToTrack, compressImage } from './exif.js';
@@ -104,6 +105,7 @@ function updateRoute(next) {
   $('route-type').textContent = selected?.kind === 'record' ? '徒步记录' : '计划路线';
   metric('stat-distance',stats.distance/1000,'km',2);
   metric('stat-ascent',stats.ascent,'m'); metric('stat-descent',stats.descent,'m');
+  metric('stat-elevation-window',route.elevationWindow ?? DEFAULT_ELEVATION_WINDOW,'m');
   metric('stat-max',stats.max,'m'); metric('stat-min',stats.min,'m');
   $('stat-duration').textContent = stats.duration ? `${Math.floor(stats.duration/3600000)}h ${Math.floor(stats.duration/60000)%60}m` : '—';
   $('stats-note').hidden = !stats.partialElevation;
@@ -1298,6 +1300,7 @@ $('open-edit').addEventListener('click',()=>{
   if(!selected || sharePrefix)return;
   renderParentOptions();$('item-name').value=selected.name;$('item-notes').value=selected.notes;
   $('item-days').value=selected.track.days ?? '';$('item-parent').value=selected.route_id ?? '';
+  $('item-elevation-window').value=selected.track.elevationWindow ?? '';
   $('parent-field').hidden=selected.kind!=='record';$('edit-error').hidden=true;
   $('edit-title').textContent=selected.kind==='record'?'编辑记录':'编辑路线';
   $('edit-dialog').showModal();
@@ -1311,8 +1314,13 @@ $('edit-item').addEventListener('submit',async event=>{
   try {
     const id=selected.id;
     const requestedDays=$('item-days').value===''?null:Number($('item-days').value);
-    const saved=await api(`/api/items/${id}`,{method:'PATCH',body:{name:$('item-name').value,notes:$('item-notes').value,kind:selected.kind,days:requestedDays,route_id:selected.kind==='record' && $('item-parent').value ? Number($('item-parent').value) : null}});
+    const elevationWindow=numberOrNull($('item-elevation-window').value);
+    const saved=await api(`/api/items/${id}`,{method:'PATCH',body:{
+      name:$('item-name').value,notes:$('item-notes').value,kind:selected.kind,days:requestedDays,elevationWindow,
+      route_id:selected.kind==='record' && $('item-parent').value ? Number($('item-parent').value) : null
+    }});
     if((saved.track.days ?? null)!==requestedDays)throw new Error('天数未保存：请重启后端服务后重试。');
+    if((saved.track.elevationWindow ?? null)!==elevationWindow)throw new Error('请在后端加载新版后重新保存海拔平滑窗口。');
     await refreshLibrary();if(selected?.id===id) await selectItem(id);
     $('edit-dialog').close();notify('修改已保存');
   } catch(error) {$('edit-error').textContent=error.message;$('edit-error').hidden=false;}

@@ -57,6 +57,11 @@ class MetricsTests(unittest.TestCase):
                 validate_track(dict(TRACK,days=days))
         self.assertEqual(validate_track(dict(TRACK,days=2))['days'],2)
 
+    def test_elevation_window_validation(self):
+        for window in (-1, 1.5, True, '10', 2**53):
+            with self.subTest(window=window), self.assertRaises(ValueError):
+                validate_track(dict(TRACK, elevationWindow=window))
+
 
 class LibraryApiTests(unittest.TestCase):
     setUp = test_backend.BackendTests.setUp
@@ -74,6 +79,32 @@ class LibraryApiTests(unittest.TestCase):
         self.assertEqual(summary['ascent'], 0)
         self.assertEqual(summary['descent'], 0)
         self.assertEqual(summary['difficulty'], 0)
+
+    def test_saved_elevation_window_updates_summary_and_survives_point_replacement(self):
+        self.login()
+        track = dict(system='WGS84', segments=[[
+            dict(lng=119 + (2 if i == 3 else i) / 10000, lat=30, ele=height)
+            for i, height in enumerate([100, 100, 140, 100, 100])]])
+        metadata = dict(name='Elevation window', kind='record')
+        status, original = self.request('/api/items', 'POST', dict(metadata, track=track))
+        self.assertEqual(status, 201)
+        path = f"/api/items/{original['id']}"
+        self.assertEqual(self.request('/api/items')[1][0]['summary']['ascent'], 0)
+
+        for window, gain in ((10, 20), (0, 40)):
+            status, updated = self.request(path, 'PATCH', dict(metadata, elevationWindow=window))
+            self.assertEqual(status, 200)
+            self.assertEqual(updated['track']['elevationWindow'], window)
+            self.assertEqual(updated['track']['segments'], original['track']['segments'])
+            summary = self.request('/api/items')[1][0]['summary']
+            self.assertEqual((summary['ascent'], summary['descent']), (gain, gain))
+            self.assertGreater(summary['difficulty'], 0)
+
+        status, updated = self.request(path, 'PATCH', dict(metadata, track=original['track']))
+        self.assertEqual(status, 200)
+        self.assertEqual(updated['track']['elevationWindow'], 0)
+        self.assertEqual(self.request(path, 'PATCH', dict(metadata, elevationWindow=None))[0], 200)
+        self.assertEqual(self.request('/api/items')[1][0]['summary']['ascent'], 0)
 
     def test_summary_and_persist_days(self):
         self.login()

@@ -588,6 +588,7 @@ class App:
                     return 200, res, []
                 if method == 'PATCH':
                     patch_body = self.body(env)
+                    db.execute('BEGIN IMMEDIATE')
                     save(db, patch_body, identifier)
                     if 'track' in patch_body and self.tianditu_key:
                         db.execute('DELETE FROM item_locations WHERE item_id=?', (identifier,))
