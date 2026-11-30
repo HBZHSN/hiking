@@ -618,7 +618,8 @@ class App:
     def static(self, name):
         allowed = {'index.html', 'login.html', 'style.css', 'credits.html', 'settings.html', 'js/settings.js',
                    'photo-sync.html', 'js/photo-sync.js',
-                   'js/app.js', 'js/route.js', 'js/coordinates.js', 'js/elevation.js', 'js/exif.js', 'js/poster.js'}
+                   'js/app.js', 'js/route.js', 'js/coordinates.js', 'js/elevation.js', 'js/exif.js',
+                   'js/poster.js', 'js/poster-map.js'}
         if name not in allowed:
             return 404, {'error': '页面不存在'}, []
         content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'

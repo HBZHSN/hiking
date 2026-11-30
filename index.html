@@ -211,7 +211,7 @@
   </header>
   <div class="poster-workspace">
     <section class="poster-preview" aria-label="海报预览">
-      <div class="poster-preview-heading"><span>实时预览</span><span>1200 × 1500 px</span></div>
+      <div class="poster-preview-heading"><span>实时预览</span><span id="poster-dimensions">1200 × 1500 px</span></div>
       <div class="poster-stage"><div id="poster-sheet" class="poster-sheet" role="group" aria-label="海报元素">
         <canvas id="poster-canvas" width="1200" height="1500" aria-hidden="true"></canvas>
       </div></div>
@@ -221,8 +221,7 @@
       <fieldset class="poster-section"><legend>排版</legend>
         <div id="poster-templates" class="poster-templates">
           <button type="button" data-template="editorial" aria-pressed="true"><span aria-hidden="true"></span>山野杂志</button>
-          <button type="button" data-template="album" aria-pressed="false"><span aria-hidden="true"></span>留白图册</button>
-          <button type="button" data-template="night" aria-pressed="false"><span aria-hidden="true"></span>夜色图志</button>
+          <button type="button" data-template="scenic" aria-pressed="false"><span aria-hidden="true"></span>风景纪实</button>
         </div>
         <div class="poster-fields">
           <label>海报标题<input name="title" maxlength="160"></label>
@@ -236,13 +235,16 @@
       <fieldset class="poster-section"><legend>显示内容</legend><div id="poster-content" class="poster-content"></div></fieldset>
       <fieldset id="poster-route-settings" class="poster-section"><legend>路线图</legend>
         <div class="poster-fields">
+          <label>地图样式<select name="basemap" aria-describedby="poster-map-status"><option value="grid">网格底图</option><option value="satellite">卫星影像</option><option value="transparent">透明线条</option><option value="contour">等高线图</option></select></label>
           <label>摆放位置<select name="position"><option value="template">模板位置</option><option value="top-left">左上</option><option value="top-right">右上</option><option value="bottom-left">左下</option><option value="bottom-right">右下</option><option value="custom" hidden>自定义</option></select></label>
           <label>路线大小<input name="size" type="range" min="65" max="135" value="100"></label>
           <label>路线着色<select name="mode"><option value="solid">单色</option><option value="elevation">海拔渐变</option><option value="progress">进度渐变</option></select></label>
           <label id="poster-stroke">线条颜色<input name="stroke" type="color" value="#f1c995"></label>
+          <label id="poster-opacity" hidden>线条不透明度<input name="opacity" type="range" min="10" max="100" value="90"></label>
           <label>公里标记<select name="interval"><option value="auto">自动间隔</option><option value="0">关闭</option><option value="1">每 1 公里</option><option value="2">每 2 公里</option><option value="5">每 5 公里</option><option value="10">每 10 公里</option></select></label>
           <label>标记样式<select name="marker"><option value="number">标注公里数</option><option value="dot">圆点</option></select></label>
         </div>
+        <div class="poster-map-feedback"><p id="poster-map-status" class="hint" role="status" hidden></p><button id="poster-map-retry" type="button" hidden>重试加载</button></div>
         <label class="poster-check"><input name="endpoints" type="checkbox" checked> 标出起终点</label>
       </fieldset>
     </form>

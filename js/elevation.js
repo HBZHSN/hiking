@@ -1,8 +1,11 @@
 export const DEM_TILES = '/api/tiles/dem/terrarium/{z}/{x}/{y}';
+export function mercatorPoint(lng, lat) {
+  return [(lng + 180) / 360, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2];
+}
 export function tilePosition(lng, lat, zoom = 12) {
   const size = 2**zoom;
-  const x = ((lng+180)/360*size) % size;
-  const y = (1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*size;
+  const [worldX, worldY] = mercatorPoint(lng, lat);
+  const x = (worldX * size) % size, y = worldY * size;
   return { x:Math.floor(x), y:Math.floor(y), px:Math.min(255,Math.floor((x%1)*256)), py:Math.min(255,Math.floor((y%1)*256)), zoom };
 }
 export const decodeTerrarium = (r,g,b) => r*256+g+b/256-32768;

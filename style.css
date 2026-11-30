@@ -851,7 +851,7 @@ dialog label{margin:16px 0 7px}
 .poster-preview-footer button{padding:4px 7px;white-space:nowrap}
 .poster-stage{display:grid;place-items:center;container-type:size;min-height:0}
 .poster-sheet{
-  width:min(100%,80cqh,540px);aspect-ratio:4/5;position:relative;isolation:isolate;overflow:hidden;
+  width:min(100%,calc(100cqh * var(--poster-ratio,.8)),540px);aspect-ratio:var(--poster-ratio,.8);position:relative;isolation:isolate;overflow:hidden;
   background:#26382e;box-shadow:0 1px 2px #23382c2b,0 18px 50px #23382c40;
 }
 .poster-sheet canvas{display:block;width:100%;height:100%}
@@ -876,7 +876,7 @@ button.poster-layer:active{cursor:grabbing}
 .poster-fields select{padding:7px 8px;font-size:12px}
 .poster-fields input[type="range"]{display:block;width:100%;height:31px;margin-inline:0}
 #poster-stroke input{height:34px;padding:3px 5px;cursor:pointer}
-.poster-templates{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.poster-templates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
 .poster-templates button{display:grid;gap:6px;padding:5px 5px 6px;font-size:12px;white-space:nowrap}
 .poster-templates button[aria-pressed="true"],.poster-photos button[aria-pressed="true"]{
   border-color:#3f7258;background:#e9f0e7;color:#1d5c42;box-shadow:inset 0 0 0 1px #3f7258;
@@ -888,11 +888,9 @@ button.poster-layer:active{cursor:grabbing}
 .poster-templates span::before,.poster-templates span::after{content:"";position:absolute}
 .poster-templates span::before{inset:18% 26% auto 13%;height:4%;background:#f1e8d2;box-shadow:0 4px #f1e8d29a}
 .poster-templates span::after{inset:53% 12% 21% 54%;background:#1e372e;border-top:1px solid #f1c995}
-.poster-templates button[data-template="album"] span{background:linear-gradient(#eee8da 48%,#f6efe2 48%)}
-.poster-templates button[data-template="album"] span::before{inset:8% 8% auto;height:40%;background:linear-gradient(135deg,#8eac9e,#38574b);box-shadow:none}
-.poster-templates button[data-template="album"] span::after{inset:59% 10% auto;height:4%;background:#486052;box-shadow:0 4px #48605285}
-.poster-templates button[data-template="night"] span{background:linear-gradient(143deg,#56717d,#161e2a 60%)}
-.poster-templates button[data-template="night"] span::after{inset:45% 38% 12% 13%;background:#273642;border-top:1px solid #a7dbc7}
+.poster-templates button[data-template="scenic"] span{background:linear-gradient(170deg,#eae1d5,#efd0a7 48%,#627d71 62%,#263f35 92%)}
+.poster-templates button[data-template="scenic"] span::before{inset:15% 12% auto 48%;height:6%;background:#2a3e35;box-shadow:0 5px #526159a0,0 9px #52615978}
+.poster-templates button[data-template="scenic"] span::after{inset:12% 66% 54% 17%;border:1.5px solid #397542;border-right:0;border-radius:70% 0 0 35%;background:none;transform:rotate(-22deg)}
 .poster-photos{display:flex;gap:7px;min-width:0;overflow-x:auto;overscroll-behavior-inline:contain;padding:3px 3px 6px;margin-inline:-3px}
 .poster-photos button{width:65px;height:48px;flex:none;padding:3px;border-radius:8px;font-size:12px}
 .poster-photos button img{display:block;width:100%;height:100%;object-fit:cover;border-radius:5px}
@@ -901,6 +899,10 @@ button.poster-layer:active{cursor:grabbing}
 .poster-content{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 6px}
 .poster-check{display:flex;align-items:center;gap:4px;color:#354c3e}
 .poster-check input{margin:0;width:14px;height:14px;flex:none}
+.poster-map-feedback{display:flex;align-items:center;gap:8px}
+.poster-map-feedback:has(p:not([hidden])){margin-top:9px}
+.poster-map-feedback p{margin:0}
+.poster-map-feedback button{flex:none;padding:4px 8px;font-size:12px}
 #poster-route-settings>.poster-check{margin-top:12px}
 @media(max-width:800px){
   #poster-dialog{width:100%;height:100dvh;max-width:100%;border:0;border-radius:0}

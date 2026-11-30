@@ -3,11 +3,12 @@ import safety
 
 from base64 import b64encode
 from pathlib import Path
-from struct import unpack_from
+from struct import pack, unpack_from
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 from wsgiref.simple_server import make_server, WSGIRequestHandler
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import expect, sync_playwright
@@ -28,6 +29,49 @@ def layer(page, name):
 def poster(page):
     page.get_by_role('button', name='海报', exact=True).click()
     expect(page.get_by_role('dialog', name='制作海报')).to_be_visible()
+
+
+def terrain_tile():
+    def chunk(kind, data):
+        return pack('>I', len(data)) + kind + data + pack('>I', zlib.crc32(kind + data))
+
+    pixels = b''.join(b'\0' + b''.join(pack('>H', 32768 + 200 + x + 3 * y) + b'\0'
+                                     for x in range(256)) for y in range(256))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', pack('>IIBBBBB', 256, 256, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b''))
+
+
+def exercise_map_styles(page):
+    basemap = page.get_by_label('地图样式')
+    status = page.locator('#poster-map-status')
+    download = page.get_by_role('button', name='下载 PNG')
+    canvas = page.locator('#poster-canvas')
+    expect(basemap).to_have_value('transparent')
+    expect(page.get_by_label('线条不透明度')).to_be_visible()
+    page.evaluate('window.posterMapLabels.clear()')
+    page.get_by_label('公里标记').select_option('1')
+    page.wait_for_function("[...posterMapLabels].some(label => /^\\d+k?$/.test(label))")
+    assert not page.evaluate("[...posterMapLabels].some(label => /^\\d+k$/.test(label))")
+    transparent = canvas.evaluate('(el) => el.toDataURL()')
+    page.get_by_label('线条不透明度').press('Home')
+    page.wait_for_function("source => document.querySelector('#poster-canvas').toDataURL() !== source", arg=transparent)
+
+    tiles = '**/api/tiles/tianditu/img_w/**'
+    page.route(tiles, lambda r: r.fulfill(status=503, json={'error': '模拟瓦片暂不可用'}))
+    basemap.select_option('satellite')
+    expect(status).to_contain_text('卫星影像加载失败')
+    expect(download).to_be_disabled()
+    page.unroute(tiles)
+    page.get_by_role('button', name='重试加载').click()
+    page.wait_for_function("posterMapLabels.has('© 天地图')")
+    expect(download).to_be_enabled()
+
+    satellite = canvas.evaluate('(el) => el.toDataURL()')
+    basemap.select_option('contour')
+    page.wait_for_function("[...posterMapLabels].some(label => label.startsWith('Mapzen · 等高距 '))")
+    expect(status).to_be_hidden()
+    expect(download).to_be_enabled()
+    assert canvas.evaluate('(el) => el.toDataURL()') != satellite
 
 
 def exercise_desktop(page, directory):
@@ -53,14 +97,18 @@ def exercise_desktop(page, directory):
     page.get_by_role('button', name='重置位置').click()
     expect(field).to_have_value('template')
 
-    page.get_by_role('button', name='留白图册').click()
+    expect(page.locator('#poster-templates button')).to_have_text(['山野杂志', '风景纪实'])
+    page.get_by_role('button', name='风景纪实').click()
+    expect(page.get_by_role('button', name='风景纪实')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#poster-dimensions')).to_have_text('1200 × 1680 px')
     expect(page.get_by_label('字体')).to_have_value('sans')
+    exercise_map_styles(page)
     page.get_by_label('字体').select_option('serif')
     title = page.get_by_label('海报标题')
     title.fill('云间步道 · 测试海报')
     expect(layer(page, 'title')).to_have_accessible_name('标题 云间步道 · 测试海报')
-    page.get_by_label('累计下降', exact=True).check()
-    expect(layer(page, 'descent')).to_be_visible()
+    page.get_by_role('checkbox', name='天数', exact=True).check()
+    expect(layer(page, 'days')).to_be_visible()
     metric = layer(page, 'distance')
     original = metric.evaluate('(el) => el.style.top')
     metric.press('Shift+ArrowUp')
@@ -73,6 +121,8 @@ def exercise_desktop(page, directory):
     expect(page.get_by_label('路线着色')).to_be_disabled()
     route_check.check()
     expect(route).to_be_visible()
+    page.get_by_label('路线着色').select_option('solid')
+    expect(page.get_by_label('线条颜色')).to_be_visible()
     solid = canvas.evaluate('(el) => el.toDataURL()')
     page.get_by_label('路线着色').select_option('elevation')
     expect(page.get_by_label('线条颜色')).to_be_hidden()
@@ -97,7 +147,7 @@ def exercise_desktop(page, directory):
     exported = directory / 'poster.png'
     item.value.save_as(exported)
     data = exported.read_bytes()
-    assert unpack_from('>II', data, 16) == (1200, 1500)
+    assert unpack_from('>II', data, 16) == (1200, 1680)
     assert page.evaluate('''async sources => {
         async function pixels(source) {
             const image = new Image();
@@ -116,13 +166,15 @@ def exercise_desktop(page, directory):
     expect(page.locator('#poster-dialog')).to_be_hidden()
     poster(page)
     expect(page.get_by_label('海报标题')).to_have_value('虚构云岭穿越')
+    expect(page.locator('#poster-dimensions')).to_have_text('1200 × 1500 px')
 
 
 def exercise_mobile(context, page):
-    page.get_by_role('button', name='夜色图志').tap()
+    page.get_by_role('button', name='风景纪实').tap()
     expect(page.get_by_label('路线着色')).to_have_value('progress')
     sheet = page.locator('#poster-sheet').bounding_box()
     assert sheet['x'] >= 0 and sheet['x'] + sheet['width'] <= page.viewport_size['width']
+    assert abs(sheet['width'] / sheet['height'] - 5 / 7) < .01
     assert page.locator('#poster-settings').evaluate('(el) => el.scrollHeight > el.clientHeight')
     route = layer(page, 'route')
     box = route.bounding_box()
@@ -162,12 +214,23 @@ with TemporaryDirectory() as temporary:
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=sys.argv[1] if len(sys.argv) > 1 else None)
+            terrain = terrain_tile()
             for width, height in ((1440, 960), (390, 844)):
                 print(f'Checking poster editor at {width}px', flush=True)
                 context = browser.new_context(viewport={'width': width, 'height': height}, has_touch=width < 800)
                 context.route('**/*', lambda r: r.continue_() if r.request.url.startswith(origin + '/') else r.abort())
                 context.route('**/api/items/*/thumbnail', lambda r: r.fulfill(content_type='image/png', body=png()))
                 context.route('**/api/map-config', lambda r: r.fulfill(status=503, json={'error': '测试地图占位'}))
+                context.route('**/api/tiles/tianditu/img_w/**', lambda r: r.fulfill(content_type='image/png', body=png(256, 256)))
+                context.route('**/api/tiles/dem/terrarium/**', lambda r: r.fulfill(content_type='image/png', body=terrain))
+                context.add_init_script('''
+                    window.posterMapLabels = new Set();
+                    const fillText = CanvasRenderingContext2D.prototype.fillText;
+                    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+                        if (!this.canvas.id) posterMapLabels.add(String(text));
+                        fillText.call(this, text, ...args);
+                    };
+                ''')
                 page = context.new_page()
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
