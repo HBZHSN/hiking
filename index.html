@@ -228,7 +228,9 @@
           <div class="poster-range"><div><label for="poster-route-size">路线图大小</label><output for="poster-route-size">100%</output></div><input id="poster-route-size" name="size" type="range" min="65" max="135" value="100"></div>
           <div class="poster-range" id="poster-data-scale"><div><label for="poster-data-size">整组数据大小</label><output for="poster-data-size">100%</output></div><input id="poster-data-size" name="dataSize" type="range" min="65" max="130" value="100"></div>
           <label>海报标题<input name="title" maxlength="160"></label>
-          <label>字体<select name="font"><option value="serif">人文衬线</option><option value="sans">清爽无衬线</option><option value="mono">等宽排版</option></select></label>
+          <div><label for="poster-font">字体</label><select id="poster-font" name="font"><option value="serif">人文衬线</option><option value="sans">清爽无衬线</option><option value="mono">等宽排版</option></select></div>
+          <div class="poster-range"><div><label for="poster-title-size">标题字号</label><output for="poster-title-size">23</output></div><input id="poster-title-size" name="titleSize" type="range" min="14" max="60" value="23"></div>
+          <div class="poster-range"><div><label for="poster-metric-size">数据字号</label><output for="poster-metric-size">16</output></div><input id="poster-metric-size" name="metricSize" type="range" min="10" max="32" value="16"></div>
         </div>
       </fieldset>
       <fieldset class="poster-section"><legend>底图</legend>

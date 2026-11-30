@@ -174,6 +174,37 @@ def exercise_route_resize(page):
     expect(height).to_have_value('640')
 
 
+def exercise_typography(page):
+    family = page.get_by_label('字体', exact=True)
+    title_size = page.get_by_role('slider', name='标题字号')
+    metric_size = page.get_by_role('slider', name='数据字号')
+    title = page.get_by_label('海报标题')
+    family.select_option('mono')
+    title_size.fill('42')
+    title.fill('字号测试')
+    page.wait_for_function("posterText.get('字号测试')?.font.includes('42px')")
+    page.evaluate('posterText.clear()')
+    title.fill('长标题' + '峰谷松风云海' * 18)
+    page.wait_for_function("[...posterText].some(([text]) => text.startsWith('长标题'))")
+    assert page.evaluate('''() => {
+        const lines = [...posterText].filter(([text]) => /^[长标题峰谷松风云海]+…?$/.test(text) && text.length > 3);
+        return lines.length === 2 && lines[1][0].endsWith('…') && lines.every(([, draw]) =>
+            draw.font.includes('42px') && draw.font.includes('monospace') && draw.arguments === 2);
+    }''')
+    metric_size.fill('19')
+    page.wait_for_function("[...posterText].some(([text, draw]) => text.startsWith('04:16') && draw.font.includes('19px'))")
+
+    page.get_by_role('button', name='山野杂志').click()
+    expect(family).to_have_value('mono')
+    expect(title_size).to_have_value('42')
+    expect(metric_size).to_have_value('19')
+    page.get_by_role('button', name='风景纪实').click()
+    family.select_option('sans')
+    title_size.fill('23')
+    metric_size.fill('16')
+    title.fill('虚构云岭穿越')
+
+
 def exercise_desktop(page, directory):
     expect(page.get_by_role('button', name='虚构山谷.png', exact=True)).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#poster-photo-status')).to_be_hidden()
@@ -207,6 +238,7 @@ def exercise_desktop(page, directory):
     expect(page.get_by_role('button', name='风景纪实')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#poster-dimensions')).to_have_text('1200 × 1680 px')
     expect(page.get_by_label('字体')).to_have_value('sans')
+    exercise_typography(page)
     exercise_map_styles(page)
     page.get_by_label('字体').select_option('serif')
     title = page.get_by_label('海报标题')
@@ -344,9 +376,11 @@ with TemporaryDirectory() as temporary:
                 context.route('**/api/tiles/dem/terrarium/**', lambda r: r.fulfill(content_type='image/png', body=terrain))
                 context.add_init_script('''
                     window.posterMapLabels = new Set();
+                    window.posterText = new Map();
                     const fillText = CanvasRenderingContext2D.prototype.fillText;
                     CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
                         if (!this.canvas.id) posterMapLabels.add(String(text));
+                        if (this.canvas.id === 'poster-canvas') posterText.set(String(text), {font: this.font, arguments: args.length});
                         fillText.call(this, text, ...args);
                     };
                 ''')

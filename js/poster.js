@@ -14,13 +14,13 @@ const LIGHT_DATA = { ink: '#fff8e8', accent: '#fff3df', rule: '#fff8e890', shado
 const DARK_DATA = { ink: '#172821', accent: '#334b3d', rule: '#43584980', shadow: '#fffae9b0' };
 const TEMPLATES = {
   editorial: {
-    height: 600, font: 'serif', size: 46, background: '#1b2923', tint: '#527363', ink: '#fbf4e5', accent: '#f1c995', rule: '#e7ddc177',
+    height: 600, font: 'serif', titleSize: 46, metricSize: 26, background: '#1b2923', tint: '#527363', ink: '#fbf4e5', accent: '#f1c995', rule: '#e7ddc177',
     map: '#1b2b25ed', grid: '#bad0be25', mode: 'solid', basemap: 'grid',
     photo: [0, 0, 480, 600], title: [34, 59, 412, 96], date: [36, 37, 230, 17],
     altitude: [36, 160, 205, 17], route: [221, 237, 223, 233], metrics: [3, 36, 570, 126, 46, 15]
   },
   scenic: {
-    height: 672, font: 'sans', size: 23, background: '#344d43', tint: '#d7b792', ink: '#172821', accent: '#394e42', rule: '#5f6d5a67',
+    height: 672, font: 'sans', titleSize: 23, metricSize: 16, background: '#344d43', tint: '#d7b792', ink: '#172821', accent: '#394e42', rule: '#5f6d5a67',
     map: '#e7eadc', grid: '#69847432', mode: 'progress', basemap: 'transparent', light: true,
     photo: [0, 0, 480, 672], title: [194, 32, 253, 48], date: [355, 94, 95, 14], altitude: [193, 141, 253, 13],
     route: [23, 32, 159, 256], distance: [193, 83, 156, 58], metrics: [3, 192, null, 80, 44, 7], dataAnchor: [452, 83],
@@ -77,6 +77,7 @@ function paintMapCard(ctx, w, h, theme, satellite, contour) {
 
 function paintMap(ctx, view, geometry, stats, theme, style, backdrop) {
   const { w, h, left, top, scale } = view;
+  const font = FONTS[style.font];
   const mapped = geometry.coordinates.map(([x, y]) => [(x - left) * scale, (y - top) * scale]);
   const transparent = style.basemap === 'transparent';
   const satellite = style.basemap === 'satellite' && backdrop;
@@ -114,7 +115,7 @@ function paintMap(ctx, view, geometry, stats, theme, style, backdrop) {
 
   ctx.save();
   if (satellite || transparent) { ctx.shadowColor = '#0b1a13'; ctx.shadowBlur = 4; }
-  ctx.fillStyle = accent; ctx.font = `8px ${MONO}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+  ctx.fillStyle = accent; ctx.font = `8px ${font.title}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
   if (!transparent) {
     ctx.fillText('N', 12, 12);
     ctx.beginPath(); ctx.moveTo(9, 22); ctx.lineTo(12, 17); ctx.lineTo(15, 22); ctx.closePath(); ctx.fill();
@@ -135,7 +136,7 @@ function paintMap(ctx, view, geometry, stats, theme, style, backdrop) {
   }
   ctx.restore();
 
-  ctx.font = `8px ${MONO}`; ctx.textBaseline = 'middle';
+  ctx.font = `8px ${font.numbers}`; ctx.textBaseline = 'middle';
   const occupied = style.endpoints ? [mapped[0], mapped.at(-1)] : [];
   const roundMarkers = scenic && transparent;
   const gap = style.marker === 'dot' ? 7 : roundMarkers ? 15 : 21;
@@ -211,27 +212,20 @@ function ellipsis(ctx, text, width) {
   return `${letters.join('').trimEnd()}…`;
 }
 
-function paintTitle(ctx, text, [x, y, w, h], theme, font) {
-  let size = Math.min(theme.size, Math.floor(h / 2.08));
-  const minimum = theme.distance ? 15 : 24;
-  let lines;
-  for (; size >= minimum; size -= 2) {
-    ctx.font = `${font.weight} ${size}px ${font.title}`;
-    lines = [''];
-    for (const char of text) {
-      const last = lines.at(-1);
-      if (last && ctx.measureText(last + char).width > w) lines.push(char.trimStart());
-      else lines[lines.length - 1] += char;
-    }
-    if (lines.length <= 2 || size - 2 < minimum) break;
+function paintTitle(ctx, text, w, font) {
+  ctx.font = `${font.weight} ${font.heading}px ${font.title}`;
+  let line = '';
+  for (const char of text) {
+    if (line && ctx.measureText(line + char).width > w) break;
+    line += char;
   }
-  ctx.fillText(lines[0].trim(), x, y);
-  if (lines.length > 1) ctx.fillText(ellipsis(ctx, lines.slice(1).join('').trim(), w), x, y + size * 1.04);
+  ctx.fillText(line.trim(), 0, 0);
+  if (line.length < text.length) ctx.fillText(ellipsis(ctx, text.slice(line.length).trim(), w), 0, font.heading * 1.04);
 }
 
 function paintAltitude(ctx, w, h, stats, font, colors) {
   const low = `${Math.round(stats.min)} m`, high = `${Math.round(stats.max)} m`;
-  ctx.font = `600 8px ${font.numbers}`; ctx.textBaseline = 'middle'; ctx.fillStyle = colors.accent;
+  ctx.font = `600 ${8 * font.factor}px ${font.numbers}`; ctx.textBaseline = 'middle'; ctx.fillStyle = colors.accent;
   ctx.fillText(low, 0, h / 2);
   ctx.textAlign = 'right'; ctx.fillText(high, w, h / 2);
   const start = ctx.measureText(low).width + 7, end = w - ctx.measureText(high).width - 7;
@@ -244,29 +238,36 @@ function paintMetric(ctx, key, w, h, [label, value, unit], scenic, font, colors)
   ctx.fillStyle = colors.ink;
   if (scenic) {
     if (key === 'distance') {
+      const headline = font.size * 2.5;
+      const unitFont = `600 ${11 * font.factor}px ${font.title}`;
+      ctx.font = unitFont;
+      const unitWidth = ctx.measureText('公里').width;
       ctx.textBaseline = 'alphabetic';
-      ctx.font = `800 40px ${font.numbers}`;
-      const width = Math.min(w - 27, ctx.measureText(value).width);
-      ctx.fillText(value, 0, 40, w - 27);
-      ctx.font = `600 11px ${SANS}`; ctx.fillText('公里', width + 3, 39);
+      ctx.font = `800 ${headline}px ${font.numbers}`;
+      const number = ellipsis(ctx, value, w - unitWidth - 4);
+      const width = ctx.measureText(number).width;
+      ctx.fillText(number, 0, headline);
+      ctx.font = unitFont; ctx.fillText('公里', width + 3, headline - 1);
     } else {
-      ctx.textAlign = 'center'; ctx.font = `700 16px ${font.numbers}`;
-      ctx.fillText(value, w / 2, 4, w);
-      ctx.font = `9px ${SANS}`; ctx.fillStyle = colors.accent;
-      ctx.fillText(unit ? `${label} · ${unit}` : label, w / 2, 23, w);
+      ctx.textAlign = 'center'; ctx.font = `${font.weight} ${font.size}px ${font.numbers}`;
+      ctx.fillText(ellipsis(ctx, value, w), w / 2, 4 * font.factor);
+      ctx.font = `${9 * font.factor}px ${font.title}`; ctx.fillStyle = colors.accent;
+      ctx.fillText(ellipsis(ctx, unit ? `${label} · ${unit}` : label, w), w / 2, 23 * font.factor);
     }
     return;
   }
   ctx.strokeStyle = colors.rule; ctx.lineWidth = .8;
   ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.stroke();
-  ctx.fillStyle = colors.accent; ctx.font = `10px ${SANS}`; ctx.fillText(label, 0, 4);
+  const caption = `${10 * font.factor}px ${font.title}`;
+  ctx.fillStyle = colors.accent; ctx.font = caption; ctx.fillText(ellipsis(ctx, label, w), 0, 4);
+  const unitWidth = unit ? ctx.measureText(unit).width + 4 : 0;
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = colors.ink; ctx.font = `${font.weight} 26px ${font.numbers}`;
-  const room = w - (unit ? 29 : 0);
-  ctx.fillText(value, 0, h - 1, room);
+  ctx.fillStyle = colors.ink; ctx.font = `${font.weight} ${font.size}px ${font.numbers}`;
+  const number = ellipsis(ctx, value, w - unitWidth);
+  ctx.fillText(number, 0, h - 1);
   if (unit) {
-    const shift = Math.min(room, ctx.measureText(value).width) + 4;
-    ctx.font = `10px ${SANS}`; ctx.fillText(unit, shift, h - 1, w - shift);
+    const shift = ctx.measureText(number).width + 4;
+    ctx.font = caption; ctx.fillText(unit, shift, h - 1);
   }
 }
 
@@ -322,8 +323,9 @@ export function openPoster(route, stats, photos) {
   const scenicContent = new Set([...commonContent, 'altitude', 'moving', 'max', 'descent', 'speed']);
   const layers = new Map(), checks = new Map(), positions = new Map(), bounds = new Map();
   const ranges = [[inputs.size, '%'], [inputs.dataSize, '%'], [inputs.shade, '%'],
-    [inputs.routeWidth, ' px'], [inputs.routeHeight, ' px']].map(([input, unit]) =>
+    [inputs.routeWidth, ' px'], [inputs.routeHeight, ' px'], [inputs.titleSize, ''], [inputs.metricSize, '']].map(([input, unit]) =>
     [input, settings.querySelector(`output[for="${input.id}"]`), unit]);
+  const typography = [inputs.font, inputs.titleSize, inputs.metricSize], editedTypography = new Set();
   let template, height, routeShape, image, crop = [.5, .5], photoVersion = 0;
   let mapKey, mapJob, frame, drag, customContent = false, loading = false, exporting = false;
   let sampled;
@@ -479,7 +481,8 @@ export function openPoster(route, stats, photos) {
   }
 
   function draw() {
-    const theme = TEMPLATES[template], font = FONTS[inputs.font.value];
+    const theme = TEMPLATES[template], size = inputs.metricSize.valueAsNumber;
+    const font = { ...FONTS[inputs.font.value], heading: inputs.titleSize.valueAsNumber, size, factor: size / theme.metricSize };
     const shade = inputs.shade.valueAsNumber / 100;
     const pixels = backgroundPixels(theme, shade);
     const routeVisible = checks.get('route').checked;
@@ -504,8 +507,10 @@ export function openPoster(route, stats, photos) {
     }
     const order = theme.order || [...visible.keys()];
     const shown = order.filter(key => visible.has(key));
-    const [columns, startX, bottom, width, row, gap] = theme.metrics;
-    const startY = bottom == null ? 158 : bottom - Math.ceil(shown.length / columns) * row;
+    const [columns, startX, bottom, width, baseRow, gap] = theme.metrics;
+    const row = Math.max(baseRow, Math.ceil(baseRow * font.factor));
+    const headlineSpace = theme.distance ? Math.max(0, Math.ceil(theme.distance[3] * (font.factor - 1))) : 0;
+    const startY = bottom == null ? 158 + headlineSpace : bottom - Math.ceil(shown.length / columns) * row;
     if (routeVisible) {
       const [x, y, w, h] = put('route', routeRect(theme, startY));
       routeHandle.style.left = `${(x + w) / WIDTH * 100}%`;
@@ -514,7 +519,7 @@ export function openPoster(route, stats, photos) {
       inputs.routeHeight.value = Math.round(h * SCALE);
       const auto = stats.distance > 60000 ? 10 : stats.distance > 28000 ? 5 : stats.distance > 13000 ? 2 : 1;
       const style = { mode: inputs.mode.value, stroke: inputs.stroke.value, endpoints: inputs.endpoints.checked,
-        basemap: inputs.basemap.value, opacity: inputs.opacity.valueAsNumber / 100,
+        basemap: inputs.basemap.value, opacity: inputs.opacity.valueAsNumber / 100, font: inputs.font.value,
         marker: inputs.marker.value, step: 1000 * (inputs.interval.value === 'auto' ? auto : Number(inputs.interval.value)) };
       const remote = style.basemap === 'satellite' || style.basemap === 'contour';
       const inset = remote || (style.marker === 'number' && style.step) ? 23 : 17;
@@ -540,21 +545,25 @@ export function openPoster(route, stats, photos) {
     layers.get('title').setAttribute('aria-label', `标题 ${title}`);
     for (const [key, value] of [['date', date], ['title', title]]) {
       if (!checks.get(key)?.checked) continue;
-      paintData(pixels, key, theme[key], (w, h, colors) => {
+      const rect = [...theme[key]];
+      rect[3] = Math.max(rect[3], Math.ceil(key === 'title' ? font.heading * 2.1 : 15 * font.factor));
+      paintData(pixels, key, rect, (w, h, colors) => {
         ctx.fillStyle = key === 'title' ? colors.ink : colors.accent;
-        if (key === 'title') paintTitle(ctx, value, [0, 0, w, h], theme, font);
+        if (key === 'title') paintTitle(ctx, value, w, font);
         else {
-          ctx.font = `600 12px ${font.numbers}`;
+          ctx.font = `600 ${12 * font.factor}px ${font.numbers}`;
           ctx.fillText(ellipsis(ctx, value, w), 0, 0);
         }
       });
     }
     if (theme.distance && checks.get('distance').checked) {
-      paintData(pixels, 'distance', theme.distance,
+      const rect = [...theme.distance]; rect[3] += headlineSpace;
+      paintData(pixels, 'distance', rect,
         (w, h, colors) => paintMetric(ctx, 'distance', w, h, distanceMetric, true, font, colors));
     }
     if (checks.get('altitude')?.checked) {
-      paintData(pixels, 'altitude', theme.altitude, (w, h, colors) => paintAltitude(ctx, w, h, stats, font, colors));
+      const rect = [...theme.altitude]; rect[1] += headlineSpace;
+      paintData(pixels, 'altitude', rect, (w, h, colors) => paintAltitude(ctx, w, h, stats, font, colors));
     } else if (theme.distance && shown.length) {
       const scale = layerScale('distance');
       const [x, y] = scalePoint([startX, startY - 7], scale), length = (columns * (width + gap) - gap) * scale;
@@ -587,7 +596,8 @@ export function openPoster(route, stats, photos) {
     sheet.style.setProperty('--poster-ratio', WIDTH / height);
     $('dimensions').textContent = `${canvas.width} × ${canvas.height} px`;
     for (const button of presetButtons) button.setAttribute('aria-pressed', button.dataset.template === template);
-    inputs.font.value = theme.font; inputs.mode.value = theme.mode; inputs.stroke.value = theme.accent; inputs.size.value = 100;
+    for (const input of typography) if (!editedTypography.has(input)) input.value = theme[input.name];
+    inputs.mode.value = theme.mode; inputs.stroke.value = theme.accent; inputs.size.value = 100;
     inputs.dataSize.value = 100;
     inputs.basemap.value = theme.basemap;
     if (!customContent) {
@@ -692,6 +702,7 @@ export function openPoster(route, stats, photos) {
 
   on(settings, 'submit', event => event.preventDefault());
   on(settings, 'input', event => {
+    if (typography.includes(event.target)) editedTypography.add(event.target);
     if (event.target === inputs.routeWidth || event.target === inputs.routeHeight) {
       const size = bounds.get('route').slice(2), [w, h] = size;
       const dx = event.target === inputs.routeWidth ? inputs.routeWidth.valueAsNumber / SCALE - w : 0;
@@ -699,8 +710,8 @@ export function openPoster(route, stats, photos) {
       resizeRoute(size, dx, dy);
     }
     if (event.target === inputs.position && inputs.position.value !== 'custom') positions.delete('route');
-    if (event.target === inputs.title) {
-      checks.get('title').checked = !!inputs.title.value.trim();
+    if (event.target === inputs.title || event.target === inputs.titleSize) {
+      checks.get('title').checked = event.target === inputs.titleSize || !!inputs.title.value.trim();
       customContent = true;
     }
     if (event.target.closest('#poster-content')) customContent = true;
