@@ -48,6 +48,7 @@ def exercise_map_styles(page):
     canvas = page.locator('#poster-canvas')
     expect(basemap).to_have_value('transparent')
     expect(page.get_by_label('线条不透明度')).to_be_visible()
+    expect(page.get_by_label('线条不透明度')).to_have_value('100')
     page.evaluate('window.posterMapLabels.clear()')
     page.get_by_label('公里标记').select_option('1')
     page.wait_for_function("[...posterMapLabels].some(label => /^\\d+k?$/.test(label))")
@@ -74,8 +75,67 @@ def exercise_map_styles(page):
     assert canvas.evaluate('(el) => el.toDataURL()') != satellite
 
 
+def exercise_default_layout(page):
+    expect(page.locator('#poster-templates button')).to_have_text(['风景纪实', '山野杂志'])
+    expect(page.get_by_role('button', name='风景纪实')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#poster-dimensions')).to_have_text('1200 × 1680 px')
+    expect(page.get_by_label('字体')).to_have_value('sans')
+    expect(layer(page, 'title')).to_be_hidden()
+    expect(layer(page, 'difficulty')).to_be_hidden()
+    expect(page.locator('#poster-content').get_by_text('地区', exact=True)).to_have_count(0)
+    expect(layer(page, 'duration')).to_have_accessible_name('记录时长 04:16:40')
+    expect(layer(page, 'altitude')).to_be_visible()
+    for text in ('移动时长', '最低海拔', '平均心率', '最高心率', '平均步频'):
+        expect(page.get_by_role('checkbox', name=text, exact=True)).to_be_visible()
+
+    canvas = page.locator('#poster-canvas')
+    shade = page.get_by_role('slider', name='底图遮罩')
+    expect(shade).to_have_value('0')
+    pixel = '(el) => [...el.getContext("2d").getImageData(60, 60, 1, 1).data]'
+    original = [40, 120, 80, 255]
+    assert canvas.evaluate(pixel) == original
+    shade.press('End')
+    expect(shade).to_have_attribute('aria-valuetext', '100%')
+    assert canvas.evaluate(pixel) != original
+    shade.press('Home')
+    expect(shade).to_have_attribute('aria-valuetext', '0%')
+    assert canvas.evaluate(pixel) == original
+
+    route = layer(page, 'route')
+    route_size = page.get_by_role('slider', name='路线图大小')
+    data_size = page.get_by_role('slider', name='整组数据大小')
+    route_box = route.bounding_box()
+    data = ['distance', 'date', 'altitude', 'duration', 'ascent']
+    original_boxes = {key: layer(page, key).bounding_box() for key in data}
+    data_size.press('Home')
+    expect(data_size).to_have_attribute('aria-valuetext', '65%')
+    resized = {key: layer(page, key).bounding_box() for key in data}
+    for key in data:
+        assert abs(resized[key]['width'] - original_boxes[key]['width'] * .65) < .15
+        for axis in ('x', 'y'):
+            assert abs((resized[key][axis] - resized['distance'][axis])
+                       - (original_boxes[key][axis] - original_boxes['distance'][axis]) * .65) < .15
+    assert route.bounding_box() == route_box
+    route_size.press('End')
+    expect(route_size).to_have_attribute('aria-valuetext', '135%')
+    assert route.bounding_box()['width'] > route_box['width']
+    assert layer(page, 'distance').bounding_box() == resized['distance']
+    for field, value in [(route_size, 100), (data_size, 100)]:
+        field.fill(str(value))
+        expect(field).to_have_attribute('aria-valuetext', '100%')
+
+    page.get_by_text('补充步数和热量', exact=True).click()
+    page.get_by_role('spinbutton', name='步数', exact=True).fill('35616')
+    page.get_by_role('spinbutton', name='消耗热量（千卡）').fill('5127.91')
+    expect(layer(page, 'steps')).to_have_accessible_name('步数 35,616 步')
+    expect(layer(page, 'calories')).to_have_accessible_name('消耗热量 5,127.91 千卡')
+    page.get_by_role('spinbutton', name='消耗热量（千卡）').fill('')
+    expect(layer(page, 'calories')).to_be_hidden()
+
+
 def exercise_desktop(page, directory):
     expect(page.get_by_role('button', name='虚构山谷.png', exact=True)).to_have_attribute('aria-pressed', 'true')
+    exercise_default_layout(page)
     canvas = page.locator('#poster-canvas')
     download = page.get_by_role('button', name='下载 PNG')
     route = layer(page, 'route')
@@ -97,7 +157,9 @@ def exercise_desktop(page, directory):
     page.get_by_role('button', name='重置位置').click()
     expect(field).to_have_value('template')
 
-    expect(page.locator('#poster-templates button')).to_have_text(['山野杂志', '风景纪实'])
+    page.get_by_role('button', name='山野杂志').click()
+    expect(page.locator('#poster-dimensions')).to_have_text('1200 × 1500 px')
+    expect(page.get_by_role('slider', name='整组数据大小')).to_be_hidden()
     page.get_by_role('button', name='风景纪实').click()
     expect(page.get_by_role('button', name='风景纪实')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#poster-dimensions')).to_have_text('1200 × 1680 px')
@@ -106,6 +168,7 @@ def exercise_desktop(page, directory):
     page.get_by_label('字体').select_option('serif')
     title = page.get_by_label('海报标题')
     title.fill('云间步道 · 测试海报')
+    expect(layer(page, 'title')).to_be_visible()
     expect(layer(page, 'title')).to_have_accessible_name('标题 云间步道 · 测试海报')
     page.get_by_role('checkbox', name='天数', exact=True).check()
     expect(layer(page, 'days')).to_be_visible()
@@ -166,11 +229,12 @@ def exercise_desktop(page, directory):
     expect(page.locator('#poster-dialog')).to_be_hidden()
     poster(page)
     expect(page.get_by_label('海报标题')).to_have_value('虚构云岭穿越')
-    expect(page.locator('#poster-dimensions')).to_have_text('1200 × 1500 px')
+    expect(page.locator('#poster-dimensions')).to_have_text('1200 × 1680 px')
+    expect(layer(page, 'steps')).to_be_hidden()
 
 
 def exercise_mobile(context, page):
-    page.get_by_role('button', name='风景纪实').tap()
+    expect(page.get_by_role('button', name='风景纪实')).to_have_attribute('aria-pressed', 'true')
     expect(page.get_by_label('路线着色')).to_have_value('progress')
     sheet = page.locator('#poster-sheet').bounding_box()
     assert sheet['x'] >= 0 and sheet['x'] + sheet['width'] <= page.viewport_size['width']
@@ -192,7 +256,7 @@ with TemporaryDirectory() as temporary:
     password = 'poster-fixture-password'
     app = App(directory / 'test.sqlite3', password, photo_source=directory / 'missing-album')
     track = {'system': 'WGS84', 'segments': [[
-        dict(lng=119 + i * .007, lat=30 + (i % 6) * .005, ele=210 + (i % 9) * 86,
+        dict(lng=119 + i * .007, lat=30 + (i % 6) * .005, ele=210 + (i % 9) * 86, hr=100 + i, cad=90 + i,
              time=1760000000000 + i * 700000) for i in range(start, start + 12)] for start in (0, 15)]}
     with connect(app.database) as db:
         plan = save(db, {'name': '虚构计划路线', 'kind': 'route', 'track': track})

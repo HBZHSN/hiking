@@ -9,18 +9,21 @@ const FONTS = {
   sans: { title: SANS, numbers: SANS, weight: 700 },
   mono: { title: `${MONO}, ${SANS}`, numbers: MONO, weight: 600 }
 };
+const LIGHT_DATA = { ink: '#fff8e8', accent: '#fff3df', rule: '#fff8e890', shadow: '#102018b0' };
+const DARK_DATA = { ink: '#172821', accent: '#334b3d', rule: '#43584980', shadow: '#fffae9b0' };
 const TEMPLATES = {
   editorial: {
     height: 600, font: 'serif', size: 46, background: '#1b2923', tint: '#527363', ink: '#fbf4e5', accent: '#f1c995', rule: '#e7ddc177',
     map: '#1b2b25ed', grid: '#bad0be25', mode: 'solid', basemap: 'grid',
     photo: [0, 0, 480, 600], title: [34, 59, 412, 96], date: [36, 37, 230, 17],
-    location: [36, 160, 407, 18], route: [221, 237, 223, 233], metrics: [3, 36, 570, 126, 46, 15]
+    altitude: [36, 160, 205, 17], route: [221, 237, 223, 233], metrics: [3, 36, 570, 126, 46, 15]
   },
   scenic: {
     height: 672, font: 'sans', size: 23, background: '#344d43', tint: '#d7b792', ink: '#172821', accent: '#394e42', rule: '#5f6d5a67',
     map: '#e7eadc', grid: '#69847432', mode: 'progress', basemap: 'transparent', light: true,
-    photo: [0, 0, 480, 672], title: [194, 32, 253, 48], date: [355, 91, 95, 14], location: [355, 109, 96, 16],
-    route: [23, 32, 159, 256], distance: [193, 83, 156, 60], metrics: [3, 192, null, 80, 44, 7]
+    photo: [0, 0, 480, 672], title: [194, 32, 253, 48], date: [355, 94, 95, 14], altitude: [193, 141, 253, 13],
+    route: [23, 32, 159, 256], distance: [193, 83, 156, 58], metrics: [3, 192, null, 80, 44, 7], dataAnchor: [452, 83],
+    order: ['duration', 'calories', 'moving', 'max', 'ascent', 'descent', 'steps', 'speed', 'min', 'hrMean', 'hrMax', 'cadence', 'days', 'difficulty']
   }
 };
 const clamp = (value, max = 1) => Math.max(0, Math.min(max, value));
@@ -169,8 +172,7 @@ function photoExcess(image, w, h) {
   return [Math.max(0, image.naturalWidth * scale - w), Math.max(0, image.naturalHeight * scale - h)];
 }
 
-function paintBackground(ctx, template, image, crop, opacity) {
-  const theme = TEMPLATES[template];
+function paintBackground(ctx, theme, image, crop, opacity) {
   const [x, y, w, h] = theme.photo;
   ctx.fillStyle = theme.background; ctx.fillRect(0, 0, WIDTH, theme.height);
   if (image) {
@@ -185,19 +187,20 @@ function paintBackground(ctx, template, image, crop, opacity) {
     fill.addColorStop(1, theme.background);
     ctx.fillStyle = fill; ctx.fillRect(x, y, w, h);
   }
+  if (!opacity) return;
+  ctx.save(); ctx.globalAlpha = opacity;
   if (theme.light) {
     const wash = ctx.createLinearGradient(0, 0, 0, 354);
-    wash.addColorStop(0, `rgba(249,240,222,${opacity})`);
-    wash.addColorStop(.73, `rgba(249,240,222,${opacity * .92})`);
+    wash.addColorStop(0, '#f9f0de'); wash.addColorStop(.73, '#f9f0deeb');
     wash.addColorStop(1, '#f9f0de00');
     ctx.fillStyle = wash; ctx.fillRect(0, 0, w, 354);
-    return;
+  } else {
+    const shade = ctx.createLinearGradient(0, 0, 0, h);
+    shade.addColorStop(0, `${theme.background}a6`); shade.addColorStop(.28, `${theme.background}64`);
+    shade.addColorStop(.59, `${theme.background}24`); shade.addColorStop(1, `${theme.background}f0`);
+    ctx.fillStyle = shade; ctx.fillRect(x, y, w, h);
   }
-  const shade = ctx.createLinearGradient(0, 0, 0, h);
-  shade.addColorStop(0, `${theme.background}a6`); shade.addColorStop(.28, `${theme.background}64`);
-  shade.addColorStop(.59, `${theme.background}24`);
-  shade.addColorStop(1, `${theme.background}f0`);
-  ctx.fillStyle = shade; ctx.fillRect(x, y, w, h);
+  ctx.restore();
 }
 
 function ellipsis(ctx, text, width) {
@@ -225,53 +228,64 @@ function paintTitle(ctx, text, [x, y, w, h], theme, font) {
   if (lines.length > 1) ctx.fillText(ellipsis(ctx, lines.slice(1).join('').trim(), w), x, y + size * 1.04);
 }
 
-function onUnshadedPhoto(theme, [, y, , h]) {
-  return theme.light && y + h / 2 > 294;
+function paintAltitude(ctx, w, h, stats, font, colors) {
+  const low = `${Math.round(stats.min)} m`, high = `${Math.round(stats.max)} m`;
+  ctx.font = `600 8px ${font.numbers}`; ctx.textBaseline = 'middle'; ctx.fillStyle = colors.accent;
+  ctx.fillText(low, 0, h / 2);
+  ctx.textAlign = 'right'; ctx.fillText(high, w, h / 2);
+  const start = ctx.measureText(low).width + 7, end = w - ctx.measureText(high).width - 7;
+  const gradient = ctx.createLinearGradient(start, 0, end, 0);
+  gradient.addColorStop(0, '#4c984a'); gradient.addColorStop(.5, '#c9983a'); gradient.addColorStop(1, '#c84b3e');
+  ctx.fillStyle = gradient; ctx.fillRect(start, h / 2 - .75, end - start, 1.5);
 }
 
-function paintMetric(ctx, key, box, [label, value, unit], theme, font) {
-  const [x, y, w, h] = box, overPhoto = onUnshadedPhoto(theme, box);
-  ctx.save();
-  if (overPhoto) { ctx.shadowColor = '#10271a99'; ctx.shadowBlur = 6; }
-  ctx.fillStyle = overPhoto ? '#fff9ea' : theme.ink;
-  if (theme.distance) {
+function paintMetric(ctx, key, w, h, [label, value, unit], scenic, font, colors) {
+  ctx.fillStyle = colors.ink;
+  if (scenic) {
     if (key === 'distance') {
       ctx.textBaseline = 'alphabetic';
       ctx.font = `800 40px ${font.numbers}`;
       const width = Math.min(w - 27, ctx.measureText(value).width);
-      ctx.fillText(value, x, y + 40, w - 27);
-      ctx.font = `600 11px ${SANS}`; ctx.fillText('公里', x + width + 3, y + 39);
+      ctx.fillText(value, 0, 40, w - 27);
+      ctx.font = `600 11px ${SANS}`; ctx.fillText('公里', width + 3, 39);
     } else {
       ctx.textAlign = 'center'; ctx.font = `700 16px ${font.numbers}`;
-      ctx.fillText(value, x + w / 2, y + 4, w);
-      ctx.font = `9px ${SANS}`; ctx.fillStyle = overPhoto ? '#fff9ea' : theme.accent;
-      ctx.fillText(unit ? `${label} · ${unit}` : label, x + w / 2, y + 23, w);
+      ctx.fillText(value, w / 2, 4, w);
+      ctx.font = `9px ${SANS}`; ctx.fillStyle = colors.accent;
+      ctx.fillText(unit ? `${label} · ${unit}` : label, w / 2, 23, w);
     }
-    ctx.restore();
     return;
   }
-  ctx.strokeStyle = theme.rule; ctx.lineWidth = .8;
-  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.stroke();
-  ctx.fillStyle = theme.accent; ctx.font = `10px ${SANS}`; ctx.fillText(label, x, y + 4);
+  ctx.strokeStyle = colors.rule; ctx.lineWidth = .8;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.stroke();
+  ctx.fillStyle = colors.accent; ctx.font = `10px ${SANS}`; ctx.fillText(label, 0, 4);
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = theme.ink; ctx.font = `${font.weight} 26px ${font.numbers}`;
+  ctx.fillStyle = colors.ink; ctx.font = `${font.weight} 26px ${font.numbers}`;
   const room = w - (unit ? 29 : 0);
-  ctx.fillText(value, x, y + h - 1, room);
+  ctx.fillText(value, 0, h - 1, room);
   if (unit) {
     const shift = Math.min(room, ctx.measureText(value).width) + 4;
-    ctx.font = `10px ${SANS}`; ctx.fillText(unit, x + shift, y + h - 1, w - shift);
+    ctx.font = `10px ${SANS}`; ctx.fillText(unit, shift, h - 1, w - shift);
   }
-  ctx.restore();
+}
+
+function durationClock(ms) {
+  if (ms == null) return null;
+  const seconds = Math.floor(ms / 1000);
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(value => String(value).padStart(2, '0')).join(':');
 }
 
 function recordMetrics(route, stats) {
   const days = routeDays(route).days;
   const score = stats.partialElevation ? null : difficulty(stats.distance, stats.ascent, days);
-  const time = stats.duration == null ? null : `${Math.floor(stats.duration / 3600000)}h ${Math.floor(stats.duration / 60000) % 60}m`;
   return Object.entries({
     distance: ['距离', (stats.distance / 1000).toFixed(2), 'km'], ascent: [stats.partialElevation ? '已知爬升' : '累计爬升', stats.ascent, 'm'],
-    duration: ['记录时长', time, ''], max: ['最高海拔', stats.max, 'm'], descent: [stats.partialElevation ? '已知下降' : '累计下降', stats.descent, 'm'],
-    speed: ['平均速度', stats.speed?.toFixed(1), 'km/h'], days: ['天数', days, '天'], difficulty: ['难度分数', score, '']
+    duration: ['记录时长', durationClock(stats.duration), ''], moving: ['移动时长', durationClock(stats.duration == null ? null : stats.moving), ''],
+    max: ['最高海拔', stats.max, 'm'], descent: [stats.partialElevation ? '已知下降' : '累计下降', stats.descent, 'm'],
+    speed: ['平均速度', stats.speed?.toFixed(1), 'km/h'], min: ['最低海拔', stats.min, 'm'],
+    hrMean: ['平均心率', stats.hrMean, 'bpm'], hrMax: ['最高心率', stats.hrMax, 'bpm'], cadence: ['平均步频', stats.cadMean, '步/分'],
+    days: ['天数', days, '天'], difficulty: ['难度分数', score, '']
   }).filter(([, [, value]]) => value != null).map(([key, [label, value, unit]]) =>
     [key, [label, typeof value === 'number' ? Math.round(value).toLocaleString('zh-CN') : value, unit]]);
 }
@@ -288,8 +302,8 @@ export function openPoster(route, stats, photos) {
   const settings = $('settings'), inputs = settings.elements, sheet = $('sheet'), canvas = $('canvas');
   const ctx = canvas.getContext('2d', { alpha: false });
   const map = document.createElement('canvas'), mapCtx = map.getContext('2d');
-  const sample = document.createElement('canvas'); sample.width = sample.height = 8;
-  const sampleCtx = sample.getContext('2d', { willReadFrequently: true });
+  const sample = document.createElement('canvas'); sample.width = 12; sample.height = 16;
+  const sampleCtx = sample.getContext('2d', { willReadFrequently: true, alpha: false });
   const picker = $('photos'), file = $('file'), photoStatus = $('photo-status'), download = $('download');
   const status = $('status'), local = $('local');
   const presetButtons = [...$('templates').querySelectorAll('button')];
@@ -298,30 +312,38 @@ export function openPoster(route, stats, photos) {
   const mapStatus = $('map-status'), mapRetry = $('map-retry'), backdrops = new Map();
   const firstTime = Math.min(...stats.points.map(p => p.time ?? Infinity));
   const date = Number.isFinite(firstTime) ? new Date(firstTime).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '';
-  const content = [['title', '标题'], ['route', '路线图'], ['date', '日期', date || false], ['location', '地区', route.location || false],
+  const altitude = stats.min == null ? false : `${Math.round(stats.min)}–${Math.round(stats.max)} m`;
+  const content = [['title', '标题'], ['route', '路线图'], ['date', '日期', date || false], ['altitude', '海拔范围', altitude],
     ...metrics.map(([key, [label, value, unit]]) => [key, label, `${value} ${unit}`.trim()])];
-  const initial = new Set(['title', 'route', 'date', 'location', 'distance', 'ascent', 'duration']);
-  const scenicContent = new Set([...initial, 'max', 'descent', 'speed', 'difficulty']);
-  const layers = new Map(), checks = new Map(), positions = new Map();
+  const manualMetrics = [['steps', '步数', '步'], ['calories', '消耗热量', '千卡']];
+  const commonContent = ['route', 'date', 'distance', 'ascent', 'duration'];
+  const initial = new Set(['title', ...commonContent]);
+  const scenicContent = new Set([...commonContent, 'altitude', 'moving', 'max', 'descent', 'speed']);
+  const layers = new Map(), checks = new Map(), positions = new Map(), bounds = new Map();
+  const ranges = [inputs.size, inputs.dataSize, inputs.shade].map(input =>
+    [input, settings.querySelector(`output[for="${input.id}"]`)]);
   let template, height, image, crop = [.5, .5], photoVersion = 0;
   let mapKey, mapJob, frame, drag, customContent = false, loading = false, exporting = false;
-  let sampledImage, sampledCrop, washOpacity;
+  let sampled;
 
-  function photoWash(theme) {
-    if (!theme.light || !image) return .72;
-    if (image === sampledImage && crop === sampledCrop) return washOpacity;
-    const scale = Math.max(WIDTH / image.naturalWidth, height / image.naturalHeight);
-    const [extraX, extraY] = photoExcess(image, WIDTH, height);
-    sampleCtx.clearRect(0, 0, 8, 8);
-    sampleCtx.drawImage(image, (192 + extraX * crop[0]) / scale, (32 + extraY * crop[1]) / scale,
-      250 / scale, 220 / scale, 0, 0, 8, 8);
-    const pixels = sampleCtx.getImageData(0, 0, 8, 8).data;
-    const light = [];
-    for (let i = 0; i < pixels.length; i += 4) light.push((.2126 * pixels[i] + .7152 * pixels[i + 1] + .0722 * pixels[i + 2]) / 255);
-    const darkArea = light.sort((a, b) => a - b)[12];
-    sampledImage = image; sampledCrop = crop;
-    washOpacity = Math.max(.1, clamp((.74 - darkArea) / Math.max(.01, 1 - darkArea), .74));
-    return washOpacity;
+  function backgroundPixels(theme, opacity) {
+    if (sampled?.theme === theme && sampled.image === image && sampled.crop === crop && sampled.opacity === opacity) return sampled.pixels;
+    sampleCtx.setTransform(sample.width / WIDTH, 0, 0, sample.height / height, 0, 0);
+    paintBackground(sampleCtx, theme, image, crop, opacity);
+    const pixels = sampleCtx.getImageData(0, 0, sample.width, sample.height).data;
+    sampled = { theme, image, crop, opacity, pixels };
+    return pixels;
+  }
+
+  function colorsAt(pixels, [x, y, w, h]) {
+    const row = clamp(Math.floor((y + h / 2) / height * sample.height), sample.height - 1);
+    let lightness = 0;
+    for (const fraction of [.15, .5, .85]) {
+      const column = clamp(Math.floor((x + w * fraction) / WIDTH * sample.width), sample.width - 1);
+      const i = (row * sample.width + column) * 4;
+      lightness += .2126 * pixels[i] + .7152 * pixels[i + 1] + .0722 * pixels[i + 2];
+    }
+    return lightness / 3 >= 136 ? DARK_DATA : LIGHT_DATA;
   }
 
   function report(node, message = '') {
@@ -370,6 +392,7 @@ export function openPoster(route, stats, photos) {
   }
 
   settings.reset();
+  $('manual-metrics').open = false;
   inputs.title.value = route.name;
   inputs.mode.querySelector('[value="elevation"]').disabled = stats.min == null || stats.max === stats.min;
   $('content').replaceChildren(); picker.replaceChildren();
@@ -382,6 +405,7 @@ export function openPoster(route, stats, photos) {
     wrapper.append(input, label); $('content').append(wrapper);
     checks.set(key, input); addLayer(key, available === true ? label : `${label} ${available}`);
   }
+  for (const [key, label] of manualMetrics) addLayer(key, label);
 
   function routeRect(theme, statsTop) {
     const [left, top, width, height] = theme.route, zoom = inputs.size.valueAsNumber / 100;
@@ -397,33 +421,72 @@ export function openPoster(route, stats, photos) {
     return [x, y, w, h];
   }
 
+  function layerScale(key) {
+    return TEMPLATES[template].dataAnchor && key !== 'photo' && key !== 'route' ? inputs.dataSize.valueAsNumber / 100 : 1;
+  }
+  function scalePoint([x, y], scale) {
+    const [ax, ay] = TEMPLATES[template].dataAnchor || [0, 0];
+    return [ax + (x - ax) * scale, ay + (y - ay) * scale];
+  }
+  function keepOnSheet([x, y], w, h) {
+    return [12 + clamp(x - 12, WIDTH - w - 24), 12 + clamp(y - 12, height - h - 24)];
+  }
   function put(key, [x, y, w, h]) {
-    const layer = layers.get(key);
     if (key !== 'photo') {
-      [x, y] = positions.get(key) || [x, y];
-      x = 12 + clamp(x - 12, WIDTH - w - 24); y = 12 + clamp(y - 12, height - h - 24);
-      if (positions.has(key)) positions.set(key, [x, y]);
+      const scale = layerScale(key);
+      w *= scale; h *= scale;
+      [x, y] = keepOnSheet(scalePoint(positions.get(key) || [x, y], scale), w, h);
     }
+    const layer = layers.get(key), box = [x, y, w, h];
     Object.assign(layer.style, { left: `${x / WIDTH * 100}%`, top: `${y / height * 100}%`, width: `${w / WIDTH * 100}%`, height: `${h / height * 100}%` });
     layer.hidden = false;
-    return [x, y, w, h];
+    bounds.set(key, box);
+    return box;
+  }
+
+  function paintData(pixels, key, rect, paint) {
+    const box = put(key, rect), scale = layerScale(key);
+    const colors = colorsAt(pixels, box);
+    ctx.save(); ctx.translate(box[0], box[1]); ctx.scale(scale, scale);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.shadowColor = colors.shadow; ctx.shadowBlur = 2.5;
+    paint(rect[2], rect[3], colors);
+    ctx.restore();
   }
 
   function draw() {
     const theme = TEMPLATES[template], font = FONTS[inputs.font.value];
+    const shade = inputs.shade.valueAsNumber / 100;
+    const pixels = backgroundPixels(theme, shade);
+    const routeVisible = checks.get('route').checked;
     for (const [key, layer] of layers) layer.hidden = key === 'photo'
-      ? !photoExcess(image, theme.photo[2], theme.photo[3]).some(extra => extra > 1) : !checks.get(key).checked;
+      ? !photoExcess(image, theme.photo[2], theme.photo[3]).some(extra => extra > 1) : !checks.get(key)?.checked;
     if (!layers.get('photo').hidden) put('photo', theme.photo);
-    $('route-settings').disabled = !checks.get('route').checked;
+    $('route-settings').disabled = inputs.size.disabled = !routeVisible;
+    $('data-scale').hidden = !theme.dataAnchor;
     $('stroke').hidden = inputs.mode.value !== 'solid';
     $('opacity').hidden = inputs.basemap.value !== 'transparent';
     inputs.marker.disabled = inputs.interval.value === '0';
+    for (const [input, output] of ranges) {
+      const percent = `${input.value}%`;
+      if (output.value !== percent) output.value = percent;
+      input.setAttribute('aria-valuetext', percent);
+    }
     ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
-    paintBackground(ctx, template, image, crop, photoWash(theme));
-    const shown = metrics.filter(([key]) => checks.get(key).checked && (!theme.distance || key !== 'distance'));
+    paintBackground(ctx, theme, image, crop, shade);
+    const visible = new Map(metrics.filter(([key]) => checks.get(key).checked && (!theme.distance || key !== 'distance')));
+    for (const [key, label, unit] of manualMetrics) {
+      const input = inputs.namedItem(key), value = input.valueAsNumber;
+      if (!input.validity.valid || !Number.isFinite(value)) continue;
+      const formatted = value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+      visible.set(key, [label, formatted, unit]);
+      layers.get(key).setAttribute('aria-label', `${label} ${formatted} ${unit}`);
+    }
+    const order = theme.order || [...visible.keys()];
+    const shown = order.filter(key => visible.has(key));
     const [columns, startX, bottom, width, row, gap] = theme.metrics;
     const startY = bottom == null ? 158 : bottom - Math.ceil(shown.length / columns) * row;
-    if (checks.get('route').checked) {
+    if (routeVisible) {
       const [x, y, w, h] = put('route', routeRect(theme, startY));
       const auto = stats.distance > 60000 ? 10 : stats.distance > 28000 ? 5 : stats.distance > 13000 ? 2 : 1;
       const style = { mode: inputs.mode.value, stroke: inputs.stroke.value, endpoints: inputs.endpoints.checked,
@@ -444,34 +507,34 @@ export function openPoster(route, stats, photos) {
       ctx.drawImage(map, x, y, w, h);
     } else mapBackdrop(null, null);
     updateDownload();
-    ctx.textBaseline = 'top';
     const title = inputs.title.value.trim() || route.name;
     layers.get('title').setAttribute('aria-label', `标题 ${title}`);
-    for (const [key, value] of [['date', date], ['location', route.location], ['title', title]]) {
+    for (const [key, value] of [['date', date], ['title', title]]) {
       if (!checks.get(key)?.checked) continue;
-      const box = put(key, theme[key]);
-      const [x, y, w] = box;
-      const onPhoto = onUnshadedPhoto(theme, box);
-      ctx.save();
-      if (onPhoto || !theme.light) { ctx.shadowColor = '#10271a99'; ctx.shadowBlur = 6; }
-      ctx.fillStyle = onPhoto ? '#fff9ea' : key === 'title' ? theme.ink : theme.accent;
-      if (key === 'title') paintTitle(ctx, value, box, theme, font);
-      else {
-        ctx.font = key === 'date' ? `600 12px ${font.numbers}` : `13px ${SANS}`;
-        ctx.fillText(ellipsis(ctx, value, w), x, y);
-      }
-      ctx.restore();
+      paintData(pixels, key, theme[key], (w, h, colors) => {
+        ctx.fillStyle = key === 'title' ? colors.ink : colors.accent;
+        if (key === 'title') paintTitle(ctx, value, [0, 0, w, h], theme, font);
+        else {
+          ctx.font = `600 12px ${font.numbers}`;
+          ctx.fillText(ellipsis(ctx, value, w), 0, 0);
+        }
+      });
     }
     if (theme.distance && checks.get('distance').checked) {
-      paintMetric(ctx, 'distance', put('distance', theme.distance), distanceMetric, theme, font);
+      paintData(pixels, 'distance', theme.distance,
+        (w, h, colors) => paintMetric(ctx, 'distance', w, h, distanceMetric, true, font, colors));
     }
-    if (theme.distance && shown.length) {
-      ctx.strokeStyle = theme.rule; ctx.lineWidth = .7; ctx.beginPath();
-      ctx.moveTo(startX, startY - 7); ctx.lineTo(startX + columns * (width + gap) - gap, startY - 7); ctx.stroke();
+    if (checks.get('altitude')?.checked) {
+      paintData(pixels, 'altitude', theme.altitude, (w, h, colors) => paintAltitude(ctx, w, h, stats, font, colors));
+    } else if (theme.distance && shown.length) {
+      const scale = layerScale('distance');
+      const [x, y] = scalePoint([startX, startY - 7], scale), length = (columns * (width + gap) - gap) * scale;
+      ctx.strokeStyle = colorsAt(pixels, [x, y, length, 1]).rule;
+      ctx.lineWidth = .7 * scale; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + length, y); ctx.stroke();
     }
-    shown.forEach(([key, metric], i) => {
-      const box = put(key, [startX + (i % columns) * (width + gap), startY + Math.floor(i / columns) * row, width, row - 4]);
-      paintMetric(ctx, key, box, metric, theme, font);
+    shown.forEach((key, i) => {
+      const rect = [startX + (i % columns) * (width + gap), startY + Math.floor(i / columns) * row, width, row - 4];
+      paintData(pixels, key, rect, (w, h, colors) => paintMetric(ctx, key, w, h, visible.get(key), !!theme.distance, font, colors));
     });
   }
 
@@ -494,6 +557,7 @@ export function openPoster(route, stats, photos) {
     $('dimensions').textContent = `${canvas.width} × ${canvas.height} px`;
     for (const button of presetButtons) button.setAttribute('aria-pressed', button.dataset.template === template);
     inputs.font.value = theme.font; inputs.mode.value = theme.mode; inputs.stroke.value = theme.accent; inputs.size.value = 100;
+    inputs.dataSize.value = 100;
     inputs.basemap.value = theme.basemap;
     if (!customContent) {
       const defaults = theme.distance ? scenicContent : initial;
@@ -533,9 +597,9 @@ export function openPoster(route, stats, photos) {
 
   function origin(key) {
     if (key === 'photo') return crop;
-    if (positions.has(key)) return positions.get(key);
-    const { left, top } = layers.get(key).style;
-    return [parseFloat(left) / 100 * WIDTH, parseFloat(top) / 100 * height];
+    const [x, y, w, h] = bounds.get(key);
+    if (positions.has(key)) return keepOnSheet(scalePoint(positions.get(key), layerScale(key)), w, h);
+    return [x, y];
   }
   function move(key, [x, y], dx, dy) {
     if (key === 'photo') {
@@ -543,9 +607,8 @@ export function openPoster(route, stats, photos) {
       const [extraX, extraY] = photoExcess(image, w, h);
       crop = [extraX > 1 ? clamp(x - dx / extraX) : x, extraY > 1 ? clamp(y - dy / extraY) : y];
     } else {
-      const { width, height: layerHeight } = layers.get(key).style;
-      const w = parseFloat(width) / 100 * WIDTH, h = parseFloat(layerHeight) / 100 * height;
-      positions.set(key, [12 + clamp(x + dx - 12, WIDTH - w - 24), 12 + clamp(y + dy - 12, height - h - 24)]);
+      const [, , w, h] = bounds.get(key);
+      positions.set(key, scalePoint(keepOnSheet([x + dx, y + dy], w, h), 1 / layerScale(key)));
       if (key === 'route') inputs.position.value = 'custom';
     }
     requestDraw();
@@ -576,6 +639,10 @@ export function openPoster(route, stats, photos) {
   on(settings, 'submit', event => event.preventDefault());
   on(settings, 'input', event => {
     if (event.target === inputs.position && inputs.position.value !== 'custom') positions.delete('route');
+    if (event.target === inputs.title) {
+      checks.get('title').checked = !!inputs.title.value.trim();
+      customContent = true;
+    }
     if (event.target.closest('#poster-content')) customContent = true;
     requestDraw();
   });
@@ -616,7 +683,7 @@ export function openPoster(route, stats, photos) {
   report(status); report(mapStatus); mapRetry.hidden = true;
   report(photoStatus, '正在加载沿途照片…'); updateDownload();
   const plain = photoButton('配色底图'); plain.setAttribute('aria-pressed', 'true');
-  applyTemplate('editorial');
+  applyTemplate('scenic');
   dialog.showModal();
   settings.scrollTop = 0;
   photos.then(list => {
