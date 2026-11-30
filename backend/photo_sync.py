@@ -29,6 +29,27 @@ IGNORED_FOLDERS = {'@eaDir', '#recycle', '.snapshot', '.snapshots', '@Recycle'}
 CACHE_VERSION = 'photo-sync-v3'
 
 
+def original_file(path):
+    return path.with_name(path.name + '.original')
+
+
+def image_type(header):
+    for signature, kind in ((b'\xff\xd8\xff', 'jpeg'), (b'\x89PNG\r\n\x1a\n', 'png'),
+                            (b'GIF87a', 'gif'), (b'GIF89a', 'gif'), (b'BM', 'bmp')):
+        if header.startswith(signature):
+            return 'image/' + kind
+    if header.startswith(b'RIFF') and header[8:12] == b'WEBP':
+        return 'image/webp'
+    if header[4:8] == b'ftyp':
+        end = min(len(header), int.from_bytes(header[:4], 'big'))
+        brands = {header[i:i+4] for i in range(8, end, 4)}
+        if brands & {b'avif', b'avis'}:
+            return 'image/avif'
+        if brands & {b'heic', b'heix', b'hevc', b'hevx', b'heim', b'heis', b'mif1', b'msf1'}:
+            return 'image/heic'
+    return None
+
+
 def record_track(db, item_id):
     row = db.execute('SELECT kind, track FROM items WHERE id=?', (item_id,)).fetchone()
     if not row:
@@ -322,8 +343,9 @@ def heif_primary(path):
 
 
 def ffmpeg_image_filter(path, edge):
-    scale = f"scale=w='min({edge},iw)':h='min({edge},ih)':force_original_aspect_ratio=decrease"
-    heic = path.suffix.lower() in {'.heic', '.heif'}
+    scale = ('null' if edge is None else
+             f"scale=w='min({edge},iw)':h='min({edge},ih)':force_original_aspect_ratio=decrease")
+    heic = edge is None or path.suffix.lower() in {'.heic', '.heif'}
     primary_id, transform = heif_primary(path) if heic else (None, None)
     if transform is None:
         result = subprocess.run(['exiftool', '-j', '-n', '-IFD0:Orientation', str(path)],
@@ -357,10 +379,10 @@ def ffmpeg_image_filter(path, edge):
     return ['-noautorotate'], ['-map', f"0:{stream['index']}", '-vf', resize]
 
 
-def preview(database, path, digest, small=False):
+def preview(database, path, digest, small=False, *, full_size=False):
     cache = Path(database).parent / 'remote-cache' / CACHE_VERSION
     cache.mkdir(parents=True, exist_ok=True)
-    full = cache / (hashlib.sha256(digest.encode()).hexdigest() + '.jpg')
+    full = cache / (hashlib.sha256(digest.encode()).hexdigest() + ('.png' if full_size else '.jpg'))
     target = full.with_name('small-' + full.name) if small else full
     if target.is_file():
         return target
@@ -369,7 +391,7 @@ def preview(database, path, digest, small=False):
         preview(database, path, digest)
     source = full if small else path
     vips, ffmpeg = shutil.which('vipsthumbnail'), shutil.which('ffmpeg')
-    if source.suffix.lower() in {'.heic', '.heif'}:
+    if full_size or source.suffix.lower() in {'.heic', '.heif'}:
         vips = None
         if not ffmpeg:
             raise ValueError('服务器需要支持 HEIC 的 FFmpeg 才能正确处理照片方向和完整图像')
@@ -379,7 +401,7 @@ def preview(database, path, digest, small=False):
         if target.is_file():
             return target
         with tempfile.TemporaryDirectory(dir=cache) as directory:
-            temporary = Path(directory) / 'preview.jpg'
+            temporary = Path(directory) / ('original.png' if full_size else 'preview.jpg')
             try:
                 if vips:
                     command = ['vipsthumbnail', '--size', '320x320>' if small else '720x720>', '--vips-concurrency=2',
@@ -390,12 +412,13 @@ def preview(database, path, digest, small=False):
             except (OSError, subprocess.SubprocessError) as exc:
                 if not ffmpeg:
                     raise ValueError('照片解码失败，服务器缺少 FFmpeg 备用解码器') from exc
-                edge = 320 if small else 720
+                edge = None if full_size else 320 if small else 720
+                encoding = ['-c:v', 'png'] if full_size else ['-q:v', '3']
                 try:
                     inputs, filters = ffmpeg_image_filter(source, edge)
                     subprocess.run([ffmpeg, '-v', 'error', '-nostdin', '-threads', '2', '-filter_complex_threads', '2',
                                     *inputs, '-i', str(source), *filters, '-map_metadata', '-1', '-frames:v', '1',
-                                    '-q:v', '3', '-threads', '2', '-update', '1', '-y', str(temporary)],
+                                    *encoding, '-threads', '2', '-update', '1', '-y', str(temporary)],
                                    capture_output=True, check=True, timeout=30)
                 except subprocess.TimeoutExpired as error:
                     raise ValueError('照片解码超时，请重试') from error
@@ -407,8 +430,9 @@ def preview(database, path, digest, small=False):
                     raise ValueError('照片解码失败，请检查解码器版本或文件是否完整') from error
             try:
                 with temporary.open('rb') as image:
-                    if image.read(3) != b'\xff\xd8\xff':
-                        raise ValueError('照片解码器未生成有效 JPEG，请重试')
+                    expected = 'image/png' if full_size else 'image/jpeg'
+                    if image_type(image.read(64)) != expected:
+                        raise ValueError('照片解码器未生成有效图像，请重试')
                 os.replace(temporary, target)
             except OSError as exc:
                 raise ValueError('照片预览保存失败，请检查服务器存储空间和权限') from exc

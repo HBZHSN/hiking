@@ -529,7 +529,7 @@ async function uploadPhotos(files) {
   const statusEl = $('photo-upload-status');
   statusEl.hidden = false;
   const total = files.length;
-  let successCount = 0;
+  let successCount = 0, previewOnly = 0;
 
   for (let i = 0; i < total; i++) {
     const file = files[i];
@@ -543,6 +543,7 @@ async function uploadPhotos(files) {
       const payload = {
         name: file.name,
         data: compressed.data,
+        original: compressed.original,
         width: compressed.width,
         height: compressed.height,
         taken_at: exif.isoTime || null,
@@ -554,12 +555,13 @@ async function uploadPhotos(files) {
 
       await api(`/api/items/${itemId}/photos`, { method: 'POST', body: payload });
       successCount++;
+      if (!compressed.original) previewOnly++;
     } catch (err) {
       notify(`上传 ${file.name} 失败：${err.message}`);
     }
   }
 
-  statusEl.textContent = `上传完成：成功 ${successCount} / ${total} 张`;
+  statusEl.textContent = `上传完成：成功 ${successCount} / ${total} 张${previewOnly ? `，其中 ${previewOnly} 张仅保存预览，可在海报中另选本地原图` : ''}`;
   await loadPhotos(itemId);
   notify(`已上传到“${itemName}”：${successCount} / ${total} 张照片`);
   $('photo-file-input').value='';$('photo-file-input').disabled=false;photoUploadBusy=false;

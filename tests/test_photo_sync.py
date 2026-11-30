@@ -22,11 +22,11 @@ from backend.server import App
 from backend.storage import connect
 
 
-def png(width=48, height=32):
+def png(width=48, height=32, rgb=b'\x28\x78\x50'):
     def chunk(name, data):
         return struct.pack('!I', len(data)) + name + data + struct.pack('!I', zlib.crc32(name + data))
     return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('!2I5B', width, height, 8, 2, 0, 0, 0))
-            + chunk(b'IDAT', zlib.compress((b'\0' + b'\x28\x78\x50' * width) * height)) + chunk(b'IEND', b''))
+            + chunk(b'IDAT', zlib.compress((b'\0' + rgb * width) * height)) + chunk(b'IEND', b''))
 
 
 class PhotoSyncTests(unittest.TestCase):
@@ -846,6 +846,13 @@ class PhotoSyncTests(unittest.TestCase):
                 self.assertEqual(status, 201, imported)
                 self.assertEqual((imported['width'], imported['height']), (32, 48) if extension == 'jpg' else (720, 480))
                 self.assertEqual(imported['point_index'], 1)
+                status, poster = self.request(f"/api/photos/{imported['id']}/original")
+                self.assertEqual(status, 200, poster[:150])
+                if extension in ('heic', 'heif'):
+                    self.assertTrue(poster.startswith(b'\x89PNG\r\n\x1a\n'))
+                    self.assertEqual(struct.unpack_from('>II', poster, 16), (960, 640))
+                else:
+                    self.assertEqual(poster, original)
                 self.assertEqual((source.read_bytes(), source.stat().st_mtime_ns), (original, modified))
                 self.assertTrue(self.request(f"/api/photos/{imported['id']}")[1].startswith(b'\xff\xd8\xff'))
                 path, _, _, digest = photo_sync.candidate(self.album, photo['token'], self.record['id'], self.track, self.app.digest)

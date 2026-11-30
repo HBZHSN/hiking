@@ -316,7 +316,7 @@ export function computeDimensions(width, height, maxDimension = 720) {
 /**
  * Compress an image file using browser Canvas.
  * Keeps resolution sharp (max dimension 720px), JPEG quality 0.85.
- * Returns { data, width, height, size } where data is base64 DataURL.
+ * Return the gallery preview and the original for the poster editor.
  */
 export async function compressImage(file, maxDimension = 720, quality = 0.85) {
   let bitmap;
@@ -352,15 +352,17 @@ export async function compressImage(file, maxDimension = 720, quality = 0.85) {
     canvas.toBlob(b => b ? resolve(b) : reject(new Error('Canvas 导出失败')), 'image/jpeg', quality);
   });
 
-  const reader = new FileReader();
-  const dataUrl = await new Promise((resolve, reject) => {
+  const dataURL = image => new Promise((resolve, reject) => {
+    const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
     reader.onerror = () => reject(new Error('转换图片编码失败'));
-    reader.readAsDataURL(blob);
+    reader.readAsDataURL(image);
   });
+  const original = file.size <= 15 * 1024 * 1024 && file.type !== 'image/svg+xml' ? await dataURL(file) : undefined;
 
   return {
-    data: dataUrl,
+    data: await dataURL(blob),
+    original,
     width,
     height,
     size: blob.size

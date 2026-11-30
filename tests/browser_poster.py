@@ -13,6 +13,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import expect, sync_playwright
 from backend.server import App, Server
+from backend.photo_sync import original_file
 from backend.storage import connect, save
 from test_photo_sync import png
 
@@ -29,6 +30,11 @@ def layer(page, name):
 def poster(page):
     page.get_by_role('button', name='海报', exact=True).click()
     expect(page.get_by_role('dialog', name='制作海报')).to_be_visible()
+
+
+def wait_for_photo_pixel(page, rgb):
+    page.wait_for_function('color => [...document.querySelector("#poster-canvas").getContext("2d")'
+                           '.getImageData(60, 60, 1, 1).data].every((value, i) => value === color[i])', arg=rgb)
 
 
 def terrain_tile():
@@ -93,7 +99,7 @@ def exercise_default_layout(page):
     expect(shade).to_have_value('0')
     pixel = '(el) => [...el.getContext("2d").getImageData(60, 60, 1, 1).data]'
     original = [40, 120, 80, 255]
-    assert canvas.evaluate(pixel) == original
+    wait_for_photo_pixel(page, original)
     shade.press('End')
     expect(shade).to_have_attribute('aria-valuetext', '100%')
     assert canvas.evaluate(pixel) != original
@@ -135,6 +141,7 @@ def exercise_default_layout(page):
 
 def exercise_desktop(page, directory):
     expect(page.get_by_role('button', name='虚构山谷.png', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#poster-photo-status')).to_be_hidden()
     exercise_default_layout(page)
     canvas = page.locator('#poster-canvas')
     download = page.get_by_role('button', name='下载 PNG')
@@ -196,6 +203,8 @@ def exercise_desktop(page, directory):
 
     page.get_by_role('button', name='虚构山脊.png', exact=True).click()
     expect(page.get_by_role('button', name='虚构山脊.png', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#poster-photo-status')).to_contain_text('正在使用已保存版本')
+    wait_for_photo_pixel(page, [25, 44, 86, 255])
     file = page.locator('#poster-file')
     file.set_input_files({'name': 'bad.png', 'mimeType': 'image/png', 'buffer': b'invalid'})
     expect(page.locator('#poster-photo-status')).to_have_text('照片读取失败，请换一张。')
@@ -203,6 +212,7 @@ def exercise_desktop(page, directory):
     file.set_input_files({'name': '虚构本地图.png', 'mimeType': 'image/png', 'buffer': png(800, 200)})
     expect(page.locator('#poster-photo-status')).to_have_text('虚构本地图.png')
     expect(layer(page, 'photo')).to_be_visible()
+    wait_for_photo_pixel(page, [40, 120, 80, 255])
     preview = canvas.evaluate('(el) => el.toDataURL()')
     with page.expect_download() as item:
         download.click()
@@ -266,7 +276,9 @@ with TemporaryDirectory() as temporary:
             {'lng': 179.95, 'lat': 30}, {'lng': -179.95, 'lat': 30}]]}})
         for filename in ('虚构山谷.png', '虚构山脊.png'):
             photo = directory / filename
-            photo.write_bytes(png(800, 500))
+            photo.write_bytes(png(320, 200, b'\x19\x2c\x56'))
+            if filename == '虚构山谷.png':
+                original_file(photo).write_bytes(png(1600, 1000))
             db.execute('INSERT INTO photos(item_id, filename, file_path, size) VALUES(?, ?, ?, ?)',
                        (record, filename, str(photo), photo.stat().st_size))
     safety.BROWSER_PORT = 0

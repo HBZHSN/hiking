@@ -36,14 +36,14 @@ test('inline preview toggles, switches photos, and dismisses without blocking ot
 
 test('a photo batch keeps its original record and matching points when navigation changes',async()=>{
   const uploadCode=app.slice(app.indexOf('async function uploadPhotos('),app.indexOf('function collapsePhoto()'));
-  const nodes=new Map(),paths=[],matched=[],loaded=[];
+  const nodes=new Map(),uploads=[],matched=[],loaded=[];
   const points=[{time:1000}];
   const context=createContext({
     sharePrefix:'',selected:{id:12,name:'原记录'},stats:{points},photoUploadBusy:false,
     $:id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);},
     parseExif:()=>({}),matchPhotoToTrack:(_exif,received)=>{matched.push(received);return {};},
-    compressImage:async()=>({data:'fixture',width:1,height:1}),
-    api:async path=>paths.push(path),loadPhotos:async id=>loaded.push(id),notify:()=>{}
+    compressImage:async()=>({data:'fixture',original:'source-bytes',width:1,height:1}),
+    api:async (path, options)=>uploads.push([path,options.body.original]),loadPhotos:async id=>loaded.push(id),notify:()=>{}
   });
   runInContext(uploadCode,context);
   const file={name:'fixture.png',arrayBuffer:async()=>{
@@ -52,7 +52,7 @@ test('a photo batch keeps its original record and matching points when navigatio
   const upload=context.uploadPhotos([file,file]);
   await context.uploadPhotos([file]);
   await upload;
-  assert.deepEqual(paths,['/api/items/12/photos','/api/items/12/photos']);
+  assert.deepEqual(uploads,[['/api/items/12/photos','source-bytes'],['/api/items/12/photos','source-bytes']]);
   assert.ok(matched.every(value=>value===points));
   assert.deepEqual(loaded,[12]);
   assert.equal(context.photoUploadBusy,false);

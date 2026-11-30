@@ -79,10 +79,12 @@ def attach(db, photo, video):
         temporary_path.unlink(missing_ok=True)
 
 
-def original(db, source, photo):
+def original(db, source, photo, *, synced_only=False):
     if not photo['taken_at']:
         return None
     linked = db.execute('SELECT digest FROM shortcut_photos WHERE photo_id=?', (photo['id'],)).fetchone()
+    if synced_only and not (linked and linked['digest'].startswith('album:')):
+        return None
     matches = []
     # The index narrows recovery to the original capture time; never guess by filename alone.
     for row in db.execute('SELECT * FROM album_metadata WHERE source=? AND '

@@ -1,4 +1,5 @@
 import safety  # Install protection before importing application code.
+import base64
 import copy
 import io
 import json
@@ -8,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from backend.server import App, config
+from backend.photo_sync import original_file
 from backend.storage import connect
 from backend.import_gpx import import_file, parse_gpx
 
@@ -75,6 +77,32 @@ class BackendTests(unittest.TestCase):
 
     def login(self):
         self.assertEqual(self.request('/api/login', 'POST', {'password':'correct-password'})[0], 200)
+
+    def test_poster_original_is_retained_private_and_removed_with_photo(self):
+        self.login()
+        record = self.create(kind='record')[1]
+        photos = f"/api/items/{record['id']}/photos"
+        preview = b'\xff\xd8\xffpreview'
+        original = b'\x89PNG\r\n\x1a\nfull-size'
+        payload = {'name': 'summit.jpg', 'data': base64.b64encode(preview).decode(),
+                   'original': base64.b64encode(original).decode(), 'width': 720, 'height': 480}
+        status, photo = self.request(photos, 'POST', payload)
+        self.assertEqual(status, 201, photo)
+        url = f"/api/photos/{photo['id']}"
+        self.assertEqual(self.request(url), (200, preview))
+        self.assertEqual(self.request(url + '/original'), (200, original))
+        self.assertEqual(self.headers['Content-Type'], 'image/png')
+        self.assertEqual(self.headers['Cache-Control'], 'no-store')
+        link = self.request(f"/api/items/{record['id']}/shares", 'POST', {'expires_in_days': 1})[1]['url'].rstrip('/')
+        session, self.cookie = self.cookie, ''
+        self.assertEqual(self.request(link + url + '/original')[0], 404)
+        self.assertEqual(self.request(url + '/original')[0], 401)
+        self.cookie = session
+        with connect(self.db) as db:
+            path = original_file(Path(db.execute('SELECT file_path FROM photos WHERE id=?', (photo['id'],)).fetchone()[0]))
+        self.assertTrue(path.is_file())
+        self.assertEqual(self.request(url, 'DELETE')[0], 200)
+        self.assertFalse(path.is_file())
 
     def test_thumbnails_are_private_cached_and_deleted_with_item(self):
         self.assertEqual(self.request('/api/items/1/thumbnail')[0], 401)

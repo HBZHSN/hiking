@@ -29,6 +29,18 @@ from backend import photo_sync, live_photos
 
 ROOT = Path(__file__).resolve().parent.parent
 LIMIT = 20 * 1024 * 1024
+PHOTO_LIMIT = 15 * 1024 * 1024
+PHOTO_BODY_LIMIT = 2 * LIMIT + 64 * 1024
+
+
+def photo_bytes(encoded):
+    try:
+        data = base64.b64decode(encoded.split(',', 1)[-1])
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError('无效的图片数据') from exc
+    if not 0 < len(data) <= PHOTO_LIMIT:
+        raise ValueError('图片数据为空或超过 15 MB')
+    return data
 
 
 def config():
@@ -135,12 +147,12 @@ class App:
     def cookie(self, token, age=604800):
         return ('Set-Cookie', f'hiking_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if self.secure else ''))
 
-    def body(self, env):
+    def body(self, env, limit=LIMIT):
         if env.get('CONTENT_TYPE', '').split(';')[0] != 'application/json':
             raise ValueError('请使用 JSON 请求')
         size = int(env.get('CONTENT_LENGTH') or 0)
-        if not 0 < size <= LIMIT:
-            raise ValueError('请求为空或超过 20 MB')
+        if not 0 < size <= limit:
+            raise ValueError(f'请求为空或超过 {limit // (1024 * 1024)} MB')
         value = json.loads(env['wsgi.input'].read(size))
         if not isinstance(value, dict):
             raise ValueError('请求必须为对象')
@@ -362,13 +374,32 @@ class App:
                         WHERE items.id=?
                     ''', (identifier,)).fetchone()
                     return 201, item(created_row), []
-            photo_match = re.fullmatch(r'/api/photos/(\d+)(/live)?', path)
+            photo_match = re.fullmatch(r'/api/photos/(\d+)(/live|/original)?', path)
             if photo_match:
                 photo_id = int(photo_match.group(1))
                 row = db.execute('SELECT * FROM photos WHERE id=?', (photo_id,)).fetchone()
                 if not row:
                     raise LookupError('照片不存在')
-                if photo_match.group(2):
+                if photo_match.group(2) == '/original':
+                    if method != 'GET':
+                        return 405, {'error': '不支持的方法'}, []
+                    original = photo_sync.original_file(Path(row['file_path']))
+                    if not original.is_file():
+                        original = live_photos.original(db, self.photo_source, row, synced_only=True)
+                    if original is None:
+                        raise LookupError('此照片没有可读取的原图')
+                    with original.open('rb') as stream:
+                        stat = os.fstat(stream.fileno())
+                        content_type = photo_sync.image_type(stream.read(64))
+                        if not content_type:
+                            raise ValueError('原图格式无法用于海报')
+                        if content_type != 'image/heic':
+                            stream.seek(0)
+                            return 200, stream.read(), [('Content-Type', content_type)]
+                    digest = f'poster:{original}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}'
+                    rendered = photo_sync.preview(self.database, original, digest, full_size=True)
+                    return 200, rendered.read_bytes(), [('Content-Type', 'image/png')]
+                if photo_match.group(2) == '/live':
                     if method != 'GET':
                         return 405, {'error': '不支持的方法'}, []
                     if not row['live_path'] or not Path(row['live_path']).is_file():
@@ -401,6 +432,7 @@ class App:
                     p = Path(row['file_path'])
                     if p.is_file():
                         p.unlink(missing_ok=True)
+                    photo_sync.original_file(p).unlink(missing_ok=True)
                     if row['live_path']:
                         Path(row['live_path']).unlink(missing_ok=True)
                     db.execute('DELETE FROM photos WHERE id=?', (photo_id,))
@@ -450,16 +482,11 @@ class App:
                     rows = db.execute('SELECT * FROM photos WHERE item_id=? ORDER BY id ASC', (item_id,)).fetchall()
                     return 200, [photo_item(r) for r in rows], []
                 if method == 'POST':
-                    data = shortcut_data if shortcut_data is not None else self.body(env)
-                    raw_data = data.get('data', '')
-                    if ',' in raw_data:
-                        raw_data = raw_data.split(',', 1)[1]
-                    try:
-                        image_bytes = base64.b64decode(raw_data)
-                    except Exception:
-                        raise ValueError('无效的图片数据')
-                    if len(image_bytes) == 0 or len(image_bytes) > 15 * 1024 * 1024:
-                        raise ValueError('图片数据为空或超过 15 MB')
+                    data = shortcut_data if shortcut_data is not None else self.body(env, PHOTO_BODY_LIMIT)
+                    image_bytes = photo_bytes(data.get('data', ''))
+                    original_bytes = photo_bytes(data['original']) if data.get('original') is not None else None
+                    if original_bytes and not photo_sync.image_type(original_bytes[:64]):
+                        raise ValueError('原图格式无法用于海报')
 
                     filename = Path(data.get('name', 'photo.jpg')).name.strip() or 'photo.jpg'
                     photos_dir = Path(self.database).parent / 'photos' / str(item_id)
@@ -515,11 +542,19 @@ class App:
                     if point_index is not None and (not isinstance(point_index, int) or point_index < 0):
                         point_index = None
 
-                    cursor = db.execute(
-                        '''INSERT INTO photos (item_id, filename, file_path, size, width, height, taken_at, lat, lng, match_type, point_index)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                        (item_id, filename, str(file_path), len(image_bytes), width, height, taken_at, lat, lng, match_type, point_index)
-                    )
+                    original_path = photo_sync.original_file(file_path)
+                    try:
+                        cursor = db.execute(
+                            '''INSERT INTO photos (item_id, filename, file_path, size, width, height, taken_at, lat, lng, match_type, point_index)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                            (item_id, filename, str(file_path), len(image_bytes), width, height, taken_at, lat, lng, match_type, point_index)
+                        )
+                        if original_bytes:
+                            original_path.write_bytes(original_bytes)
+                    except (OSError, sqlite3.Error):
+                        file_path.unlink(missing_ok=True)
+                        original_path.unlink(missing_ok=True)
+                        raise
                     photo_id = cursor.lastrowid
                     if photo_digest:
                         db.execute('INSERT INTO shortcut_photos VALUES(?,?,?)', (item_id, photo_digest, photo_id))

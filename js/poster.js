@@ -566,32 +566,49 @@ export function openPoster(route, stats, photos) {
     resetPositions();
   }
 
+  let pendingImage;
+  const photoPreview = photo => `/api/photos/${photo.id}?v=3`;
   async function choosePhoto(button, source) {
     const version = ++photoVersion;
+    pendingImage?.removeAttribute('src');
     const localFile = source instanceof File;
-    loading = !!source; report(photoStatus, loading ? '正在读取照片…' : ''); updateDownload();
-    const url = localFile ? URL.createObjectURL(source) : source;
+    loading = !!source; report(photoStatus, loading ? '正在读取照片原图…' : ''); updateDownload();
+    const localUrl = localFile ? URL.createObjectURL(source) : '';
     try {
-      const next = url ? new Image() : null;
-      if (next) { next.src = url; await next.decode(); }
+      const next = source ? new Image() : null;
+      let message = localFile ? source.name : '';
+      pendingImage = next;
+      if (next) {
+        next.src = localFile ? localUrl : `/api/photos/${source.id}/original`;
+        try { await next.decode(); }
+        catch (error) {
+          if (localFile || version !== photoVersion || signal.aborted || !dialog.open) throw error;
+          next.src = photoPreview(source);
+          await next.decode();
+          message = '正在使用已保存版本，可从本地选择原图。';
+        }
+      }
       if (version !== photoVersion || signal.aborted || !dialog.open) return;
       image = next; crop = [.5, .5];
       for (const choice of picker.children) choice.setAttribute('aria-pressed', choice === button);
-      requestDraw(); report(photoStatus, localFile ? source.name : '');
+      requestDraw(); report(photoStatus, message);
     } catch {
       if (version === photoVersion && !signal.aborted && dialog.open) report(photoStatus, '照片读取失败，请换一张。');
     } finally {
-      if (localFile) URL.revokeObjectURL(url);
-      if (version === photoVersion && !signal.aborted && dialog.open) { loading = false; updateDownload(); }
+      if (localUrl) URL.revokeObjectURL(localUrl);
+      if (version === photoVersion) {
+        pendingImage = null;
+        if (!signal.aborted && dialog.open) { loading = false; updateDownload(); }
+      }
     }
   }
-  function photoButton(name, url) {
+  function photoButton(name, photo) {
     const button = document.createElement('button');
     button.type = 'button'; button.title = name; button.setAttribute('aria-pressed', 'false');
-    if (url) {
-      const img = document.createElement('img'); img.loading = 'lazy'; img.src = url; img.alt = name; button.append(img);
+    if (photo) {
+      const img = document.createElement('img'); img.loading = 'lazy'; img.src = photoPreview(photo); img.alt = name; button.append(img);
     } else button.textContent = name;
-    on(button, 'click', () => choosePhoto(button, url)); picker.append(button);
+    on(button, 'click', () => choosePhoto(button, photo)); picker.append(button);
     return button;
   }
 
@@ -652,6 +669,7 @@ export function openPoster(route, stats, photos) {
   on($('close'), 'click', () => dialog.close());
   on(dialog, 'close', () => {
     if (dialog.open) return;
+    pendingImage?.removeAttribute('src');
     cancelMap(); editor.abort(); cancelAnimationFrame(frame);
   });
   on(local, 'click', () => file.click());
@@ -688,9 +706,9 @@ export function openPoster(route, stats, photos) {
   settings.scrollTop = 0;
   photos.then(list => {
     if (signal.aborted || !dialog.open) return;
-    for (const photo of list) photoButton(photo.filename, `/api/photos/${photo.id}?v=3`);
+    for (const photo of list) photoButton(photo.filename, photo);
     if (!photoVersion) {
-      if (list.length) choosePhoto(picker.children[1], `/api/photos/${list[0].id}?v=3`);
+      if (list.length) choosePhoto(picker.children[1], list[0]);
       else report(photoStatus, '这条记录还没有沿途照片');
     }
   });
