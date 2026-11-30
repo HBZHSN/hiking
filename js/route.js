@@ -317,14 +317,19 @@ export function filterLibrary(items, {
     return true;
   });
 
+  const sortValue = item => {
+    if (sort === 'newest') return item.id;
+    if (sort === 'name') return item.name;
+    if (sort === 'hikeCount') return item.hikeCount ?? hikeCounts.get(item.id) ?? 0;
+    return item.summary?.[sort];
+  };
   return result.sort((a,b)=>{
     if (sort === 'default') {
       if (kind === 'record') return compareRecordDefault(a, b, ascending);
       if (kind === 'route') return compareRouteDefault(a, b, hikeCounts, ascending);
       return b.id - a.id;
     }
-    const av=sort==='newest'?a.id:sort==='name'?a.name:a.summary[sort];
-    const bv=sort==='newest'?b.id:sort==='name'?b.name:b.summary[sort];
+    const av=sortValue(a), bv=sortValue(b);
     if(av==null || bv==null) return av==null ? (bv==null?b.id-a.id:1) : -1;
     const comparison=typeof av==='string'?av.localeCompare(bv,'zh-CN'):av-bv;
     return (ascending?comparison:-comparison) || b.id-a.id;

@@ -14,7 +14,7 @@ let terrain = true, mode = 'satellite', markers = [], cursor, noticeTimer, eleva
 let photos = [], photoMarkers = [], expandedPhoto = null, showPhotos = true, photoUploadBusy = false;
 let activeLivePlayer = null;
 let pendingImportFile = null, importBusy = false, editBusy = false;
-let mapLoading = false, colorMetric = 'ele', ascending = false;
+let mapLoading = false, colorMetric = 'ele';
 let labels = true, maxMarker = null;
 let filterStatus = 'all', filterDays = 'all';
 const libraryMap = createLibraryMap();
@@ -25,6 +25,7 @@ const replay = createReplay({
   restoreMap: () => { ({terrain, mode} = replayMode); updateMapMode(); }
 });
 let libraryLayout = 'cards';
+const librarySort = {route: null, record: null};
 try { libraryLayout = localStorage.getItem('library-layout') === 'table' ? 'table' : 'cards'; } catch {}
 let libraryScrollX = 0, libraryScrollY = 0;
 function restoreLibraryScroll() {
@@ -935,8 +936,7 @@ function itemLink(item, text, className) {
 function hasActiveFilters() {
   return Boolean(
     $('search').value ||
-    $('sort').value !== 'default' ||
-    ascending ||
+    librarySort[tab] ||
     (tab === 'route' && (
       filterStatus !== 'all' ||
       $('filter-province').value ||
@@ -1038,15 +1038,6 @@ function updateLocationOptions() {
   $('filter-district').replaceChildren(...districtOpts);
   $('filter-district').value = districts.includes(curDistrict) ? curDistrict : '';
 }
-function updateSortControls() {
-  const sort=$('sort').value;
-  const labels={default:['默认排序','默认排序 · 反向'],date:['活动日期 · 从新到旧','活动日期 · 从旧到新'],newest:['导入时间 · 从新到旧','导入时间 · 从旧到新'],name:['名称 · Z → A','名称 · A → Z'],distance:['距离 · 从长到短','距离 · 从短到长'],ascent:['爬升 · 从高到低','爬升 · 从低到高'],difficulty:['难度 · 从高到低','难度 · 从低到高']};
-  for(const option of $('sort').options)option.textContent=labels[option.value][Number(option.value===sort ? ascending : option.value==='name')];
-  const next=ascending?'切换为降序':'切换为升序';
-  $('sort-direction').setAttribute('aria-label',next);$('sort-direction').title=next;
-  $('sort-direction-label').textContent=ascending?'升序':'降序';$('sort-direction-arrow').textContent=ascending?'↑':'↓';
-  $('reset-filters').hidden=!hasActiveFilters();
-}
 function renderParentOptions() {
   const routes=items.filter(item=>item.kind==='route');
   for(const id of ['import-parent','item-parent']) {
@@ -1110,11 +1101,29 @@ function recordGroup(related) {
   group.append(title,...related.map(recordButton));return group;
 }
 function libraryTable(visible) {
+  const isRoute=tab==='route', order=librarySort[tab];
   const table=document.createElement('table');table.className='library-table';
-  const caption=table.createCaption();caption.className='sr-only';caption.textContent=tab==='route'?'路线列表':'徒步记录列表';
+  const caption=table.createCaption();caption.className='sr-only';caption.textContent=isRoute?'路线列表':'徒步记录列表';
   const header=table.createTHead().insertRow();
-  for(const label of ['路线图','名称 / 备注','活动日期','距离','爬升','难度','天数','时长',...(tab==='route'?['记录']:[])]) {
-    const th=document.createElement('th');th.scope='col';th.textContent=label;header.append(th);
+  const columns=[
+    ['路线图'],['名称 / 备注','name'],...(!isRoute?[['活动日期','date']]:[]),
+    ['距离','distance'],['爬升','ascent'],['难度','difficulty'],['天数','days'],['时长','duration'],
+    ...(isRoute?[['记录','hikeCount']]:[])
+  ];
+  for(const [label,field] of columns) {
+    const th=document.createElement('th');th.scope='col';header.append(th);
+    if(!field){th.textContent=label;continue;}
+    const active=order?.sort===field;
+    const direction=active?(order.ascending?'ascending':'descending'):'none';
+    if(active)th.setAttribute('aria-sort',direction);
+    const control=button(label,()=>{
+      librarySort[tab]=direction==='ascending'?null:{sort:field,ascending:active};
+      renderLibrary();
+    },'table-sort');
+    control.dataset.sort=field;
+    const arrow=document.createElement('span');arrow.setAttribute('aria-hidden','true');
+    arrow.textContent={none:'↕',descending:'↓',ascending:'↑'}[direction];
+    control.append(arrow);th.append(control);
   }
   const body=table.createTBody();
   for(const item of visible) {
@@ -1123,8 +1132,9 @@ function libraryTable(visible) {
     const title=row.insertCell();title.append(itemLink(item,item.name,'text-button'));
     if(item.location){const loc=document.createElement('div');loc.className='route-location';loc.textContent=item.location;loc.title=`起点：${item.location}`;title.append(loc);}
     if(item.notes){const notes=document.createElement('p');notes.className='card-notes';notes.textContent=item.notes;title.append(notes);}
-    for(const value of [s.date==null?'日期未知':new Date(s.date).toLocaleDateString('zh-CN'),format(s.distance/1000,'km',2),format(s.ascent,'m')+(s.partialElevation?'（部分）':''),difficultyDisplay(s.difficulty),format(s.days,'天'),durationText(s.duration)])row.insertCell().append(value);
-    if(item.kind==='route') {
+    if(!isRoute)row.insertCell().textContent=s.date==null?'日期未知':new Date(s.date).toLocaleDateString('zh-CN');
+    for(const value of [format(s.distance/1000,'km',2),format(s.ascent,'m')+(s.partialElevation?'（部分）':''),difficultyDisplay(s.difficulty),format(s.days,'天'),durationText(s.duration)])row.insertCell().append(value);
+    if(isRoute) {
       const relation=row.insertCell();
       const related=relatedRecords(item);
       if(related.length)relation.append(recordGroup(related));else relation.textContent='0 次记录';
@@ -1148,13 +1158,12 @@ function renderLibrary() {
     updateStatusButtons();
     updateDaysButtons();
   }
-  updateSortControls();
+  $('reset-filters').hidden=!hasActiveFilters();
   for(const kind of ['route','record']) { const node=$(kind==='route'?'routes-tab':'records-tab');node.classList.toggle('active',tab===kind);node.setAttribute('aria-pressed',tab===kind); }
   const visible=filterLibrary(items,{
     kind:tab,
     query:$('search').value,
-    sort:$('sort').value,
-    ascending,
+    ...librarySort[tab],
     hikeStatus:tab==='route'?filterStatus:'all',
     province:tab==='route'?$('filter-province').value:'',
     city:tab==='route'?$('filter-city').value:'',
@@ -1172,8 +1181,9 @@ function renderLibrary() {
   for(const layout of ['cards','table']) {
     const node=$(layout+'-view');node.classList.toggle('active',libraryLayout===layout);node.setAttribute('aria-pressed',libraryLayout===layout);
   }
-  $('library-list').classList.toggle('table-layout',libraryLayout==='table');
-  $('library-list').replaceChildren(...(libraryLayout==='table' && visible.length ? [libraryTable(visible)] : visible.map(item=>{
+  const list=$('library-list'), focusedSort=document.activeElement?.dataset.sort;
+  list.classList.toggle('table-layout',libraryLayout==='table');
+  list.replaceChildren(...(libraryLayout==='table' && visible.length ? [libraryTable(visible)] : visible.map(item=>{
     const s=item.summary, related=relatedRecords(item);
     const card=document.createElement('article');card.className='library-card';
     const open=itemLink(item,'','card-open');open.setAttribute('aria-label',`查看 ${item.name}`);
@@ -1193,12 +1203,13 @@ function renderLibrary() {
     if(related.length)card.append(recordGroup(related));
     return card;
   })));
+  if(focusedSort)list.querySelector(`button[data-sort="${focusedSort}"]`)?.focus({preventScroll:true});
   if(!visible.length){
     const empty=document.createElement('div');empty.className='empty-library';
     const filtered=items.some(item=>item.kind===tab);
     const title=document.createElement('span');title.textContent=filtered?'没有符合条件的条目':tab==='route'?'暂无路线':'暂无记录';
     empty.append(title,button(filtered?'清除筛选':'导入文件',()=>$(filtered?'reset-filters':'open-import').click(),'primary'));
-    $('library-list').append(empty);
+    list.append(empty);
   }
 }
 
@@ -1427,8 +1438,6 @@ for(const layout of ['cards','table'])$(layout+'-view').addEventListener('click'
   libraryLayout=layout;try {localStorage.setItem('library-layout',layout);}catch {}
   renderLibrary();
 });
-$('sort').addEventListener('change',()=>{ascending=$('sort').value==='name';renderLibrary();});
-$('sort-direction').addEventListener('click',()=>{ascending=!ascending;renderLibrary();});
 $('filter-status-all').addEventListener('click', () => {
   filterStatus = 'all';
   updateStatusButtons();
@@ -1502,8 +1511,7 @@ $('filter-days-multi').addEventListener('click', () => {
 });
 $('reset-filters').addEventListener('click', () => {
   $('search').value = '';
-  $('sort').value = 'default';
-  ascending = false;
+  librarySort[tab] = null;
   filterStatus = 'all';
   updateStatusButtons();
   $('filter-province').value = '';

@@ -147,6 +147,8 @@ test('route default sorting prioritizes unhiked, then most hiked, then difficult
   // Less hiked routes (1 record): R6 (60)
   assert.deepEqual(filterLibrary(items,{kind:'route'}).map(r=>r.id),[2,7,1,3,5,4,6]);
   assert.deepEqual(filterLibrary(items,{kind:'route',sort:'default'}).map(r=>r.id),[2,7,1,3,5,4,6]);
+  assert.deepEqual(filterLibrary(items,{kind:'route',sort:'hikeCount'}).map(r=>r.id),[5,4,6,7,3,2,1]);
+  assert.deepEqual(filterLibrary(items,{kind:'route',sort:'hikeCount',ascending:true}).map(r=>r.id),[7,3,2,1,6,5,4]);
 
   const standaloneRoutes=[
     {id:10,name:'SA',kind:'route',hikeCount:0,summary:{difficulty:20}},
@@ -242,12 +244,12 @@ test('page includes every literal element referenced by app initialization',asyn
   assert.doesNotMatch(html, /id="profile-metric"|id="color-metric"/);
 });
 
-test('library exposes search, explicit sorting, tabs and both views',()=>{
+test('library exposes search, filters, tabs and both views',()=>{
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-  for(const id of ['routes-tab','records-tab','search','sort','sort-direction','cards-view','table-view','reset-filters','result-count',
+  for(const id of ['routes-tab','records-tab','search','cards-view','table-view','reset-filters','result-count',
     'quick-filters','filter-status-all','filter-status-unhiked','filter-status-hiked','filter-province','filter-city','filter-district','filter-difficulty','filter-days-all','filter-days-single','filter-days-multi'])assert.ok(html.includes(`id="${id}"`));
   assert.match(html,/搜索名称、地区或备注/);
-  assert.match(html,/名称 · A → Z/);
+  assert.doesNotMatch(html,/id="(?:sort|sort-direction)"/);
   assert.match(html,/未爬过/);
   assert.match(html,/全部省份/);
 });

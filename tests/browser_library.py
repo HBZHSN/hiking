@@ -19,6 +19,43 @@ class Quiet(WSGIRequestHandler):
         pass
 
 
+def exercise_table_sort(page, names, touch):
+    table = page.locator('.library-table')
+    rows = table.locator('tbody .text-button')
+    default_order = rows.all_text_contents()
+    sorted_header = table.locator('th[aria-sort]')
+    difficulty = table.get_by_role('button', name='难度', exact=True)
+    if not touch:
+        difficulty.focus()
+    for direction, order in [('descending', [names[1], names[0], names[2]]),
+                             ('ascending', [names[0], names[1], names[2]]),
+                             (None, default_order)]:
+        if touch:
+            difficulty.tap()
+            expect(difficulty).to_be_in_viewport()
+        else:
+            page.keyboard.press('Enter')
+            expect(difficulty).to_be_focused()
+        if direction:
+            expect(sorted_header).to_have_attribute('aria-sort', direction)
+        else:
+            expect(sorted_header).to_have_count(0)
+        expect(rows).to_have_text(order)
+
+    date = table.get_by_role('columnheader', name='活动日期', exact=True)
+    date.get_by_role('button').click()
+    expect(date).to_have_attribute('aria-sort', 'descending')
+    page.locator('#routes-tab').click()
+    expect(sorted_header).to_have_count(0)
+    page.locator('#records-tab').click()
+    expect(date).to_have_attribute('aria-sort', 'descending')
+    difficulty.click()
+    expect(sorted_header).to_have_accessible_name('难度')
+    page.locator('#reset-filters').click()
+    expect(sorted_header).to_have_count(0)
+    expect(rows).to_have_text(default_order)
+
+
 def exercise_workflows(page, origin, width):
     print(f'Checking navigation, editing and import at {width}px', flush=True)
     link = page.locator('.card-open').last
@@ -120,12 +157,6 @@ def exercise_workflows(page, origin, width):
         sync.close()
     page.locator('#back-library').click()
     expect(page.locator('#library-view')).to_be_visible()
-    page.locator('#sort').select_option('name')
-    expect(page.locator('#sort-direction')).to_have_attribute('aria-label', '切换为降序')
-    page.locator('#sort-direction').click()
-    expect(page.locator('#sort-direction')).to_have_attribute('aria-label', '切换为升序')
-    page.locator('#reset-filters').click()
-    expect(page.locator('#reset-filters')).not_to_be_visible()
 
     imports = []
     page.on('request', lambda request: imports.append(request) if request.url == origin + '/api/items' and request.method == 'POST' else None)
@@ -215,20 +246,8 @@ with TemporaryDirectory() as directory:
                 assert page.locator('#library-summary .summary-cell').last.locator('span').inner_text().endswith('（已知部分）')
                 assert '已知部分' not in page.locator('#library-summary strong').last.inner_text()
                 assert page.locator('#search').bounding_box()['width'] >= 160
-                assert page.locator('#sort').bounding_box()['width'] >= 80
                 if width <= 600:
-                    search_box = page.locator('#search').bounding_box()
-                    sort_box = page.locator('#sort').bounding_box()
-                    assert search_box['width'] >= width - 40
-                    assert sort_box['width'] >= 160 and sort_box['y'] >= search_box['y'] + search_box['height']
-                    controls = page.locator('.library-tools > :visible').all()
-                    for index, control in enumerate(controls):
-                        box = control.bounding_box()
-                        assert 0 <= box['x'] and box['x'] + box['width'] <= width
-                        for other in controls[index + 1:]:
-                            b = other.bounding_box()
-                            assert (box['x'] + box['width'] <= b['x'] + 1 or b['x'] + b['width'] <= box['x'] + 1
-                                    or box['y'] + box['height'] <= b['y'] + 1 or b['y'] + b['height'] <= box['y'] + 1)
+                    assert page.locator('#search').bounding_box()['width'] >= width - 40
                 page.locator('#open-import').click()
                 assert page.locator('#import-dialog').is_visible()
                 assert page.locator('#import-kind').is_visible()
@@ -239,15 +258,24 @@ with TemporaryDirectory() as directory:
                 page.locator('#reset-filters').click()
                 assert page.locator('.library-card').count() == 1
                 page.locator('#table-view').click()
-                assert page.locator('.library-table th').count() == 9
-                assert page.locator('.library-table tbody tr').first.locator('td').count() == 9
+                table = page.locator('.library-table')
+                headers = table.get_by_role('columnheader')
+                expect(headers).to_have_count(8)
+                expect(table.get_by_role('columnheader', name='活动日期', exact=True)).to_have_count(0)
+                cells = table.locator('tbody tr').first.get_by_role('cell')
+                expect(cells).to_have_count(8)
+                expect(cells.nth(2)).to_contain_text('km')
+                expect(headers.last).to_have_accessible_name('记录')
                 page.locator('#records-tab').click()
-                assert page.locator('.library-table th').count() == 8
-                assert page.locator('.library-table th').all_text_contents()[-1] == '时长'
+                expect(headers).to_have_count(8)
+                expect(headers.nth(2)).to_have_accessible_name('活动日期')
+                expect(headers.last).to_have_accessible_name('时长')
                 for row in page.locator('.library-table tbody tr').all():
                     assert row.locator('td').count() == 8
                     assert '虚构所属路线' not in row.inner_text()
                 assert page.locator('.library-table .route-location').first.inner_text() == address
+                if width in (1440, 390):
+                    exercise_table_sort(page, names, touch=width <= 600)
                 page.locator('#cards-view').click()
                 assert page.locator('.library-card').count() == len(names)
                 for meta in page.locator('.card-meta').all_text_contents():
@@ -312,7 +340,7 @@ with TemporaryDirectory() as directory:
                     assert not errors, errors
                 context.close()
             browser.close()
-            print('Library cards/table/detail and mobile alignment: plain addresses/days, hidden record parent, long/short names, long addresses and missing data passed.')
+            print('Library display, responsive layout, and three-state table sorting passed.')
     finally:
         http.shutdown()
         http.server_close()
