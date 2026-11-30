@@ -11,7 +11,7 @@
       <button id="back-library" class="quiet">← 路线库</button>
       <div class="detail-title"><h1 id="route-name" tabindex="-1">请选择路线</h1><span id="route-location" class="route-location" hidden></span></div>
     </div>
-    <div class="actions"><button id="parent-route" class="quiet" hidden>所属路线</button><button id="open-edit">编辑</button><button id="export-item">导出 GPX</button><button id="open-share" class="primary">分享</button></div>
+    <div class="actions"><button id="parent-route" class="quiet" hidden>所属路线</button><button id="open-edit">编辑</button><button id="export-item">导出 GPX</button><button id="open-poster" aria-haspopup="dialog" hidden>海报</button><button id="open-share" class="primary">分享</button></div>
   </div>
 </header>
 <main>
@@ -202,6 +202,52 @@
 <p id="share-name"></p><p class="hint">链接有效期内，任何持有链接的人都可免密码查看此项的轨迹、备注、沿途照片和统计。</p>
 <form id="create-share"><label for="share-days">有效期（天）</label><input id="share-days" type="number" min="1" max="365" step="1" value="7" required><div class="actions"><button type="submit" id="generate-share" class="primary">生成分享链接</button></div></form>
 <div id="share-result" hidden><label for="share-url">分享链接</label><input id="share-url" type="url" readonly><p id="share-expiry" class="hint" role="status"></p><button id="copy-share">复制链接</button></div></dialog>
+
+<dialog id="poster-dialog" aria-labelledby="poster-heading">
+  <header class="poster-header">
+    <h2 id="poster-heading">制作海报</h2>
+    <p id="poster-status" role="status" hidden></p>
+    <div class="poster-actions"><button id="poster-close" type="button" class="quiet" autofocus>关闭</button><button id="poster-download" class="primary" type="button">下载 PNG</button></div>
+  </header>
+  <div class="poster-workspace">
+    <section class="poster-preview" aria-label="海报预览">
+      <div class="poster-preview-heading"><span>实时预览</span><span>1200 × 1500 px</span></div>
+      <div class="poster-stage"><div id="poster-sheet" class="poster-sheet" role="group" aria-label="海报元素">
+        <canvas id="poster-canvas" width="1200" height="1500" aria-hidden="true"></canvas>
+      </div></div>
+      <div class="poster-preview-footer"><span>拖动元素调整位置 · 方向键微调</span><button id="poster-reset" type="button" class="quiet">重置位置</button></div>
+    </section>
+    <form id="poster-settings" class="poster-settings" aria-label="海报设置">
+      <fieldset class="poster-section"><legend>排版</legend>
+        <div id="poster-templates" class="poster-templates">
+          <button type="button" data-template="editorial" aria-pressed="true"><span aria-hidden="true"></span>山野杂志</button>
+          <button type="button" data-template="album" aria-pressed="false"><span aria-hidden="true"></span>留白图册</button>
+          <button type="button" data-template="night" aria-pressed="false"><span aria-hidden="true"></span>夜色图志</button>
+        </div>
+        <div class="poster-fields">
+          <label>海报标题<input name="title" maxlength="160"></label>
+          <label>字体<select name="font"><option value="serif">人文衬线</option><option value="sans">清爽无衬线</option><option value="mono">等宽排版</option></select></label>
+        </div>
+      </fieldset>
+      <fieldset class="poster-section"><legend>底图</legend>
+        <div id="poster-photos" class="poster-photos" role="group" aria-label="选择底图"></div>
+        <div class="poster-photo-actions"><button id="poster-local" class="quiet" type="button">＋ 从本地选图</button><input id="poster-file" type="file" accept="image/*" hidden><span id="poster-photo-status" role="status" hidden></span></div>
+      </fieldset>
+      <fieldset class="poster-section"><legend>显示内容</legend><div id="poster-content" class="poster-content"></div></fieldset>
+      <fieldset id="poster-route-settings" class="poster-section"><legend>路线图</legend>
+        <div class="poster-fields">
+          <label>摆放位置<select name="position"><option value="template">模板位置</option><option value="top-left">左上</option><option value="top-right">右上</option><option value="bottom-left">左下</option><option value="bottom-right">右下</option><option value="custom" hidden>自定义</option></select></label>
+          <label>路线大小<input name="size" type="range" min="65" max="135" value="100"></label>
+          <label>路线着色<select name="mode"><option value="solid">单色</option><option value="elevation">海拔渐变</option><option value="progress">进度渐变</option></select></label>
+          <label id="poster-stroke">线条颜色<input name="stroke" type="color" value="#f1c995"></label>
+          <label>公里标记<select name="interval"><option value="auto">自动间隔</option><option value="0">关闭</option><option value="1">每 1 公里</option><option value="2">每 2 公里</option><option value="5">每 5 公里</option><option value="10">每 10 公里</option></select></label>
+          <label>标记样式<select name="marker"><option value="number">标注公里数</option><option value="dot">圆点</option></select></label>
+        </div>
+        <label class="poster-check"><input name="endpoints" type="checkbox" checked> 标出起终点</label>
+      </fieldset>
+    </form>
+  </div>
+</dialog>
 
 <dialog id="import-dialog" aria-labelledby="import-title">
   <div class="page-heading"><h2 id="import-title">导入文件</h2><button id="close-import" class="quiet" aria-label="取消导入">取消</button></div>

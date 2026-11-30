@@ -12,6 +12,7 @@ let route, stats, map, mapReady = false;
 let items = [], selected = null, tab = 'route', selectionVersion = 0;
 let terrain = true, mode = 'satellite', markers = [], cursor, noticeTimer, elevationTask;
 let photos = [], photoMarkers = [], expandedPhoto = null, showPhotos = true, photoUploadBusy = false;
+let photoRequest;
 let activeLivePlayer = null;
 let pendingImportFile = null, importBusy = false, editBusy = false;
 let mapLoading = false, colorMetric = 'ele';
@@ -1245,6 +1246,7 @@ async function selectItem(id, {historyUpdate=true}={}) {
   $('photo-upload-status').hidden=true;
   $('map-options').open=false;
   $('edit-dialog').close();
+  $('poster-dialog').close();
   photos=[]; renderPhotoMarkers();
   if(data.location) data.track.location=data.location;
   if(!data.location && !sharePrefix) {
@@ -1266,6 +1268,7 @@ async function selectItem(id, {historyUpdate=true}={}) {
   $('library-view').hidden=true;$('detail-view').hidden=false;$('workspace').hidden=false;
   $('header-library').hidden=true;$('header-detail').hidden=false;
   $('parent-route').hidden=!!sharePrefix || !data.route_id;
+  $('open-poster').hidden=!!sharePrefix || data.kind!=='record';
   $('open-photo-sync').hidden=!!sharePrefix || data.kind!=='record';
   $('open-photo-sync').href=`photo-sync.html?item=${id}`;
   $('item-days').value=data.track.days ?? '';
@@ -1285,12 +1288,12 @@ async function selectItem(id, {historyUpdate=true}={}) {
   window.scrollTo(0,0);
   requestAnimationFrame(() => { updateHudMetrics(); if (mapReady) fitRoute(); });
   if(!map) initMap();else {map.resize();fitRoute();}
-  loadPhotos(id);
+  photoRequest=loadPhotos(id);
   $(sharePrefix ? 'route-name' : 'back-library').focus();
 }
 function clearSelection() {
   replay.close(); collapsePhoto(); $('photo-lightbox').close();
-  $('edit-dialog').close();$('map-options').open=false;
+  $('edit-dialog').close();$('poster-dialog').close();$('map-options').open=false;
   selected=null;route=null;stats=null;selectionVersion++;cancelElevation();
   document.body.classList.remove('detail-page', 'detail-collapsed', 'profile-collapsed', 'replay-active');
   setProfileExpanded(false);
@@ -1391,6 +1394,18 @@ $('open-share').addEventListener('click',()=>{
   $('share-dialog').showModal();
 });
 $('close-share').addEventListener('click',()=>$('share-dialog').close());
+$('open-poster').addEventListener('click', async () => {
+  if (selected?.kind !== 'record' || sharePrefix) return;
+  const version = selectionVersion;
+  try {
+    const { openPoster } = await import('./poster.js');
+    if (version !== selectionVersion || $('poster-dialog').open) return;
+    replay.pause();
+    openPoster(route, stats, photoRequest.then(() => photos));
+  } catch {
+    notify('海报编辑器加载失败，请重试。');
+  }
+});
 $('create-share').addEventListener('submit',async event=>{
   event.preventDefault();if (!selected) return;
   $('generate-share').disabled=true;
@@ -1735,7 +1750,7 @@ function createReplay({ getMap, prepareMap, restoreMap, showPoint, resource, not
   $('replay-progress').addEventListener('input', e => seek(Number(e.target.value)));
   $('replay-rate').addEventListener('change', () => { last = null; });
   document.addEventListener('visibilitychange', () => { if (document.hidden && active) { resumeAfterScrub = false; pause(); } });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && active && !$('photo-lightbox').open) { close(); $('replay-open').focus(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && active && !$('photo-lightbox').open && !$('poster-dialog').open) { close(); $('replay-open').focus(); } });
   return {
     close, pause,
     get active() { return active; },
