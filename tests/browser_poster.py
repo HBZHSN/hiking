@@ -139,10 +139,46 @@ def exercise_default_layout(page):
     expect(layer(page, 'calories')).to_be_hidden()
 
 
+def exercise_route_resize(page):
+    route = layer(page, 'route')
+    handle = page.get_by_role('button', name='调整路线图宽高')
+    width = page.get_by_role('slider', name='路线图宽度')
+    height = page.get_by_role('slider', name='路线图高度')
+    before = route.bounding_box()
+    corner = handle.bounding_box()
+    x, y = corner['x'] + corner['width'] / 2, corner['y'] + corner['height'] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 48, y + 16, steps=5)
+    page.mouse.up()
+    expect(width).not_to_have_value('398')
+    after = route.bounding_box()
+    assert abs(after['x'] - before['x']) < .5 and abs(after['y'] - before['y']) < .5
+    assert abs(after['width'] - before['width'] - 48) < 1
+    assert abs(after['height'] - before['height'] - 16) < 1
+
+    lock = page.get_by_role('checkbox', name='锁定宽高比')
+    lock.check()
+    requested = str(int(width.input_value()) + 80)
+    width.fill(requested)
+    expect(width).to_have_attribute('aria-valuetext', requested + ' px')
+    linked = route.bounding_box()
+    assert abs(linked['width'] / linked['height'] - after['width'] / after['height']) < .003
+    lock.uncheck()
+    before_height = height.input_value()
+    handle.press('ArrowDown')
+    expect(height).not_to_have_value(before_height)
+    expect(width).to_have_value(requested)
+    page.get_by_role('button', name='风景纪实').click()
+    expect(width).to_have_value('398')
+    expect(height).to_have_value('640')
+
+
 def exercise_desktop(page, directory):
     expect(page.get_by_role('button', name='虚构山谷.png', exact=True)).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#poster-photo-status')).to_be_hidden()
     exercise_default_layout(page)
+    exercise_route_resize(page)
     canvas = page.locator('#poster-canvas')
     download = page.get_by_role('button', name='下载 PNG')
     route = layer(page, 'route')
@@ -188,6 +224,7 @@ def exercise_desktop(page, directory):
     route_check = page.get_by_role('checkbox', name='路线图', exact=True)
     route_check.uncheck()
     expect(route).to_be_hidden()
+    expect(page.get_by_role('button', name='调整路线图宽高')).to_be_hidden()
     expect(page.get_by_label('路线着色')).to_be_disabled()
     route_check.check()
     expect(route).to_be_visible()
@@ -256,9 +293,15 @@ def exercise_mobile(context, page):
     cdp = context.new_cdp_session(page)
     for event, points in [('touchStart', [{'x': x, 'y': y}]), ('touchMove', [{'x': x + 35, 'y': y}]), ('touchEnd', [])]:
         cdp.send('Input.dispatchTouchEvent', {'type': event, 'touchPoints': points})
-    cdp.detach()
     expect(page.get_by_label('摆放位置')).to_have_value('custom')
     assert route.bounding_box()['x'] > box['x'] + 25
+    corner = page.get_by_role('button', name='调整路线图宽高').bounding_box()
+    x, y = corner['x'] + corner['width'] / 2, corner['y'] + corner['height'] / 2
+    for event, points in [('touchStart', [{'x': x, 'y': y}]), ('touchMove', [{'x': x + 20, 'y': y + 12}]), ('touchEnd', [])]:
+        cdp.send('Input.dispatchTouchEvent', {'type': event, 'touchPoints': points})
+    cdp.detach()
+    expect(page.get_by_role('slider', name='路线图宽度')).not_to_have_value('398')
+    assert route.bounding_box()['width'] > box['width'] + 15
 
 
 with TemporaryDirectory() as temporary:

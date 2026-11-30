@@ -2,6 +2,7 @@ import { difficulty, routeDays } from './route.js';
 import { fitRouteMap, loadMapBackdrop, projectRoute } from './poster-map.js';
 
 const WIDTH = 480, SCALE = 2.5;
+const MIN_MAP_WIDTH = 84, MIN_MAP_HEIGHT = 90;
 const SANS = '"PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
 const MONO = '"SF Mono", Menlo, Consolas, monospace';
 const FONTS = {
@@ -305,7 +306,7 @@ export function openPoster(route, stats, photos) {
   const sample = document.createElement('canvas'); sample.width = 12; sample.height = 16;
   const sampleCtx = sample.getContext('2d', { willReadFrequently: true, alpha: false });
   const picker = $('photos'), file = $('file'), photoStatus = $('photo-status'), download = $('download');
-  const status = $('status'), local = $('local');
+  const status = $('status'), local = $('local'), routeHandle = $('route-resize');
   const presetButtons = [...$('templates').querySelectorAll('button')];
   const geometry = projectRoute(stats.points), metrics = recordMetrics(route, stats);
   const distanceMetric = metrics.find(([key]) => key === 'distance')[1];
@@ -320,9 +321,10 @@ export function openPoster(route, stats, photos) {
   const initial = new Set(['title', ...commonContent]);
   const scenicContent = new Set([...commonContent, 'altitude', 'moving', 'max', 'descent', 'speed']);
   const layers = new Map(), checks = new Map(), positions = new Map(), bounds = new Map();
-  const ranges = [inputs.size, inputs.dataSize, inputs.shade].map(input =>
-    [input, settings.querySelector(`output[for="${input.id}"]`)]);
-  let template, height, image, crop = [.5, .5], photoVersion = 0;
+  const ranges = [[inputs.size, '%'], [inputs.dataSize, '%'], [inputs.shade, '%'],
+    [inputs.routeWidth, ' px'], [inputs.routeHeight, ' px']].map(([input, unit]) =>
+    [input, settings.querySelector(`output[for="${input.id}"]`), unit]);
+  let template, height, routeShape, image, crop = [.5, .5], photoVersion = 0;
   let mapKey, mapJob, frame, drag, customContent = false, loading = false, exporting = false;
   let sampled;
 
@@ -396,7 +398,7 @@ export function openPoster(route, stats, photos) {
   inputs.title.value = route.name;
   inputs.mode.querySelector('[value="elevation"]').disabled = stats.min == null || stats.max === stats.min;
   $('content').replaceChildren(); picker.replaceChildren();
-  sheet.replaceChildren(canvas);
+  sheet.replaceChildren(canvas, routeHandle);
   addLayer('photo', '照片构图');
   for (const [key, label, available = true] of content) {
     if (!available) continue;
@@ -407,9 +409,15 @@ export function openPoster(route, stats, photos) {
   }
   for (const [key, label] of manualMetrics) addLayer(key, label);
 
+  function zoomRoute([w, h], zoom, maxWidth = WIDTH - 24, maxHeight = height - 24) {
+    const min = Math.max(MIN_MAP_WIDTH / w, MIN_MAP_HEIGHT / h);
+    const max = Math.min(maxWidth / w, maxHeight / h);
+    const scale = Math.max(min, Math.min(max, zoom));
+    return [w * scale, h * scale];
+  }
   function routeRect(theme, statsTop) {
-    const [left, top, width, height] = theme.route, zoom = inputs.size.valueAsNumber / 100;
-    const w = Math.round(width * zoom), h = Math.round(height * zoom);
+    const [left, top, width] = theme.route;
+    const [w, h] = zoomRoute(routeShape, inputs.size.valueAsNumber / 100).map(value => Math.round(value * SCALE) / SCALE);
     const corner = inputs.position.value;
     if (corner !== 'template' && corner !== 'custom') {
       const x = corner.endsWith('right') ? WIDTH - w - 25 : 25;
@@ -419,6 +427,22 @@ export function openPoster(route, stats, photos) {
     const x = theme.distance ? left : left + width - w;
     const y = template === 'editorial' ? Math.min(top, statsTop - 14 - h) : top;
     return [x, y, w, h];
+  }
+
+  function resizeRoute([w, h], dx, dy, anchor, lock = inputs.lockRatio.checked) {
+    const maxW = WIDTH - 12 - (anchor?.[0] ?? 12), maxH = height - 12 - (anchor?.[1] ?? 12);
+    if (lock) {
+      const delta = Math.abs(dx / w) >= Math.abs(dy / h) ? dx / w : dy / h;
+      routeShape = zoomRoute([w, h], 1 + delta, maxW, maxH);
+    } else {
+      routeShape = [Math.max(MIN_MAP_WIDTH, clamp(w + dx, maxW)), Math.max(MIN_MAP_HEIGHT, clamp(h + dy, maxH))];
+    }
+    if (anchor) {
+      positions.set('route', anchor);
+      inputs.position.value = 'custom';
+    }
+    inputs.size.value = 100;
+    requestDraw();
   }
 
   function layerScale(key) {
@@ -462,16 +486,12 @@ export function openPoster(route, stats, photos) {
     for (const [key, layer] of layers) layer.hidden = key === 'photo'
       ? !photoExcess(image, theme.photo[2], theme.photo[3]).some(extra => extra > 1) : !checks.get(key)?.checked;
     if (!layers.get('photo').hidden) put('photo', theme.photo);
+    routeHandle.hidden = !routeVisible;
     $('route-settings').disabled = inputs.size.disabled = !routeVisible;
     $('data-scale').hidden = !theme.dataAnchor;
     $('stroke').hidden = inputs.mode.value !== 'solid';
     $('opacity').hidden = inputs.basemap.value !== 'transparent';
     inputs.marker.disabled = inputs.interval.value === '0';
-    for (const [input, output] of ranges) {
-      const percent = `${input.value}%`;
-      if (output.value !== percent) output.value = percent;
-      input.setAttribute('aria-valuetext', percent);
-    }
     ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
     paintBackground(ctx, theme, image, crop, shade);
     const visible = new Map(metrics.filter(([key]) => checks.get(key).checked && (!theme.distance || key !== 'distance')));
@@ -488,6 +508,10 @@ export function openPoster(route, stats, photos) {
     const startY = bottom == null ? 158 : bottom - Math.ceil(shown.length / columns) * row;
     if (routeVisible) {
       const [x, y, w, h] = put('route', routeRect(theme, startY));
+      routeHandle.style.left = `${(x + w) / WIDTH * 100}%`;
+      routeHandle.style.top = `${(y + h) / height * 100}%`;
+      inputs.routeWidth.value = Math.round(w * SCALE);
+      inputs.routeHeight.value = Math.round(h * SCALE);
       const auto = stats.distance > 60000 ? 10 : stats.distance > 28000 ? 5 : stats.distance > 13000 ? 2 : 1;
       const style = { mode: inputs.mode.value, stroke: inputs.stroke.value, endpoints: inputs.endpoints.checked,
         basemap: inputs.basemap.value, opacity: inputs.opacity.valueAsNumber / 100,
@@ -506,6 +530,11 @@ export function openPoster(route, stats, photos) {
       }
       ctx.drawImage(map, x, y, w, h);
     } else mapBackdrop(null, null);
+    for (const [input, output, unit] of ranges) {
+      const text = `${input.value}${unit}`;
+      if (output.value !== text) output.value = text;
+      input.setAttribute('aria-valuetext', text);
+    }
     updateDownload();
     const title = inputs.title.value.trim() || route.name;
     layers.get('title').setAttribute('aria-label', `标题 ${title}`);
@@ -551,6 +580,8 @@ export function openPoster(route, stats, photos) {
     template = key;
     const theme = TEMPLATES[key];
     height = theme.height;
+    routeShape = theme.route.slice(2);
+    inputs.routeHeight.max = (height - 24) * SCALE;
     if (canvas.height !== height * SCALE) canvas.height = height * SCALE;
     ctx.imageSmoothingQuality = 'high';
     sheet.style.setProperty('--poster-ratio', WIDTH / height);
@@ -632,29 +663,41 @@ export function openPoster(route, stats, photos) {
   }
 
   on(sheet, 'pointerdown', event => {
-    const key = event.target.dataset.layer;
+    const resize = event.target === routeHandle;
+    const key = resize ? 'route' : event.target.dataset.layer;
     if (!key || !event.isPrimary || event.button !== 0) return;
     event.preventDefault(); event.target.focus({ preventScroll: true });
     event.target.setPointerCapture(event.pointerId);
-    drag = { key, at: origin(key), x: event.clientX, y: event.clientY, id: event.pointerId };
+    drag = { key, at: origin(key), x: event.clientX, y: event.clientY, id: event.pointerId,
+      size: resize ? bounds.get(key).slice(2) : null };
   });
   on(sheet, 'pointermove', event => {
     if (drag?.id !== event.pointerId) return;
-    const bounds = sheet.getBoundingClientRect();
-    move(drag.key, drag.at, (event.clientX - drag.x) * WIDTH / bounds.width, (event.clientY - drag.y) * height / bounds.height);
+    const box = sheet.getBoundingClientRect();
+    const dx = (event.clientX - drag.x) * WIDTH / box.width, dy = (event.clientY - drag.y) * height / box.height;
+    if (drag.size) resizeRoute(drag.size, dx, dy, drag.at, inputs.lockRatio.checked || event.shiftKey);
+    else move(drag.key, drag.at, dx, dy);
   });
   on(sheet, 'lostpointercapture', event => { if (drag?.id === event.pointerId) drag = null; });
   const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   on(sheet, 'keydown', event => {
-    const key = event.target.dataset.layer, direction = arrows[event.key];
+    const resize = event.target === routeHandle;
+    const key = resize ? 'route' : event.target.dataset.layer, direction = arrows[event.key];
     if (!key || !direction) return;
     event.preventDefault();
     const [dx, dy] = direction, step = event.shiftKey ? 10 : 2;
-    move(key, origin(key), dx * step, dy * step);
+    if (resize) resizeRoute(bounds.get(key).slice(2), dx * step, dy * step, origin(key));
+    else move(key, origin(key), dx * step, dy * step);
   });
 
   on(settings, 'submit', event => event.preventDefault());
   on(settings, 'input', event => {
+    if (event.target === inputs.routeWidth || event.target === inputs.routeHeight) {
+      const size = bounds.get('route').slice(2), [w, h] = size;
+      const dx = event.target === inputs.routeWidth ? inputs.routeWidth.valueAsNumber / SCALE - w : 0;
+      const dy = event.target === inputs.routeHeight ? inputs.routeHeight.valueAsNumber / SCALE - h : 0;
+      resizeRoute(size, dx, dy);
+    }
     if (event.target === inputs.position && inputs.position.value !== 'custom') positions.delete('route');
     if (event.target === inputs.title) {
       checks.get('title').checked = !!inputs.title.value.trim();

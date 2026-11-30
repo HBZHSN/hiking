@@ -864,6 +864,15 @@ button.poster-layer:hover,button.poster-layer:focus-visible,button.poster-layer:
   background:none;outline:1px dashed #fff7ce;outline-offset:2px;box-shadow:0 0 0 2px #23382ca0;
 }
 button.poster-layer:active{cursor:grabbing}
+button.poster-route-resize{
+  position:absolute;z-index:2;width:30px;height:30px;padding:0;border:0;background:transparent;
+  cursor:nwse-resize;touch-action:none;transform:translate(-50%,-50%);
+}
+button.poster-route-resize::after{
+  content:"";width:10px;height:10px;border:1px solid #284838;border-radius:3px;
+  background:#fff9ea;box-shadow:0 1px 5px #1024189c;
+}
+button.poster-route-resize:is(:hover,:focus-visible)::after{background:#cfe9d5}
 .poster-settings{min-width:0;overflow:auto;overscroll-behavior:contain;padding:20px 22px;border-left:1px solid var(--line)}
 .poster-section{padding-bottom:16px;margin-bottom:15px;border-bottom:1px solid var(--line)}
 .poster-section:last-child{border:0;margin-bottom:0}
@@ -909,7 +918,7 @@ button.poster-layer:active{cursor:grabbing}
 .poster-map-feedback:has(p:not([hidden])){margin-top:9px}
 .poster-map-feedback p{margin:0}
 .poster-map-feedback button{flex:none;padding:4px 8px;font-size:12px}
-#poster-route-settings>.poster-check{margin-top:12px}
+.poster-map-toggles{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:12px}
 @media(max-width:800px){
   #poster-dialog{width:100%;height:100dvh;max-width:100%;border:0;border-radius:0}
   .poster-header{gap:8px;padding:9px 14px}

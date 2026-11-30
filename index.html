@@ -214,8 +214,9 @@
       <div class="poster-preview-heading"><span>实时预览</span><span id="poster-dimensions">1200 × 1680 px</span></div>
       <div class="poster-stage"><div id="poster-sheet" class="poster-sheet" role="group" aria-label="海报元素">
         <canvas id="poster-canvas" width="1200" height="1680" aria-hidden="true"></canvas>
+        <button id="poster-route-resize" class="poster-route-resize" type="button" aria-label="调整路线图宽高" title="拖动调整路线图宽高" hidden></button>
       </div></div>
-      <div class="poster-preview-footer"><span>拖动元素调整位置 · 方向键微调</span><button id="poster-reset" type="button" class="quiet">重置位置</button></div>
+      <div class="poster-preview-footer"><span>拖动元素移动 · 拖动路线图右下角缩放</span><button id="poster-reset" type="button" class="quiet">重置位置</button></div>
     </section>
     <form id="poster-settings" class="poster-settings" aria-label="海报设置">
       <fieldset class="poster-section"><legend>排版</legend>
@@ -249,6 +250,8 @@
         <div class="poster-fields">
           <label>地图样式<select name="basemap" aria-describedby="poster-map-status"><option value="grid">网格底图</option><option value="satellite">卫星影像</option><option value="transparent">透明线条</option><option value="contour">等高线图</option></select></label>
           <label>摆放位置<select name="position"><option value="template">模板位置</option><option value="top-left">左上</option><option value="top-right">右上</option><option value="bottom-left">左下</option><option value="bottom-right">右下</option><option value="custom" hidden>自定义</option></select></label>
+          <div class="poster-range"><div><label for="poster-route-width">路线图宽度</label><output for="poster-route-width">398 px</output></div><input id="poster-route-width" name="routeWidth" type="range" min="210" max="1140" value="398"></div>
+          <div class="poster-range"><div><label for="poster-route-height">路线图高度</label><output for="poster-route-height">640 px</output></div><input id="poster-route-height" name="routeHeight" type="range" min="225" max="1620" value="640"></div>
           <label>路线着色<select name="mode"><option value="solid">单色</option><option value="elevation">海拔渐变</option><option value="progress">进度渐变</option></select></label>
           <label id="poster-stroke">线条颜色<input name="stroke" type="color" value="#f1c995"></label>
           <label id="poster-opacity" hidden>线条不透明度<input name="opacity" type="range" min="10" max="100" value="100"></label>
@@ -256,7 +259,7 @@
           <label>标记样式<select name="marker"><option value="number">标注公里数</option><option value="dot">圆点</option></select></label>
         </div>
         <div class="poster-map-feedback"><p id="poster-map-status" class="hint" role="status" hidden></p><button id="poster-map-retry" type="button" hidden>重试加载</button></div>
-        <label class="poster-check"><input name="endpoints" type="checkbox" checked> 标出起终点</label>
+        <div class="poster-map-toggles"><label class="poster-check"><input name="lockRatio" type="checkbox"> 锁定宽高比</label><label class="poster-check"><input name="endpoints" type="checkbox" checked> 标出起终点</label></div>
       </fieldset>
     </form>
   </div>
