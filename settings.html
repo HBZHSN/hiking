@@ -4,10 +4,43 @@
 <body>
 <header class="header"><a class="brand" href="/">Hiking</a><span class="header-spacer"></span><a href="/">返回路线库</a></header>
 <main class="settings-page">
-<div class="page-heading"><h1>系统设置</h1><button id="refresh-storage">刷新占用</button></div>
+<div class="page-heading"><h1>系统设置</h1><span id="settings-account" class="account-name hint"></span></div>
 <p id="settings-status" role="status" aria-live="polite"></p>
-<section aria-labelledby="storage-heading">
-<h2 id="storage-heading">服务器存储</h2>
+<section id="user-settings" class="settings-card" aria-labelledby="users-heading" hidden>
+  <h2 id="users-heading">用户管理</h2>
+  <form id="user-form">
+    <label for="managed-user">选择账号</label>
+    <select id="managed-user"><option value="">新建用户</option></select>
+    <fieldset id="user-fields">
+      <div id="new-user-fields" class="form-row">
+        <div><label for="new-username">账号</label><input id="new-username" required maxlength="64" autocomplete="off"></div>
+        <div><label for="new-password">初始密码</label><input id="new-password" type="password" required minlength="6" maxlength="1024" autocomplete="new-password"></div>
+      </div>
+      <fieldset class="account-options">
+        <legend>操作权限</legend>
+        <label><input id="add-route" type="checkbox"> 增加路线</label>
+        <label><input id="add-record" type="checkbox"> 增加记录</label>
+        <label id="manage-users-option"><input id="manage-users" type="checkbox"> 用户管理</label>
+      </fieldset>
+      <div class="form-row">
+        <div><label for="route-view">查看路线</label><select id="route-view">
+          <option value="none">不可查看</option><option value="own">仅自己上传的</option><option value="all">全部</option>
+        </select></div>
+        <div><label for="record-view">查看记录</label><select id="record-view">
+          <option value="none">不可查看</option><option value="own">仅自己上传的</option><option value="all">全部</option><option value="selected">指定用户上传的</option>
+        </select></div>
+      </div>
+      <fieldset id="record-owner-picker" class="account-options" hidden>
+        <legend>选择允许查看的记录上传者</legend>
+        <div id="record-owner-options"></div>
+      </fieldset>
+    </fieldset>
+    <div class="actions"><button id="save-user" type="submit" class="primary">创建用户</button></div>
+    <p id="user-status" role="status" aria-live="polite"></p>
+  </form>
+</section>
+<section id="storage-settings" class="settings-card" aria-labelledby="storage-heading" hidden>
+<div class="page-heading"><h2 id="storage-heading">服务器存储</h2><button id="refresh-storage">刷新占用</button></div>
 <div class="library-summary">
 <div class="summary-cell"><span>地图与资源缓存</span><strong id="cache-bytes">—</strong><p id="cache-files" class="hint"></p></div>
 <div class="summary-cell"><span>图片占用</span><strong id="photo-bytes">—</strong><p id="photo-files" class="hint"></p></div>
@@ -16,7 +49,7 @@
 </div>
 <p class="hint">按服务器文件实际字节数统计，不含 iPhone 相册及浏览器缓存。图片包含上传处理中的临时文件；磁盘空间由同一磁盘上的所有应用共享。</p>
 </section>
-<section class="settings-card" aria-labelledby="shortcut-heading">
+<section id="shortcut-settings" class="settings-card" aria-labelledby="shortcut-heading" hidden>
 <h2 id="shortcut-heading">iPhone 快捷指令</h2>
 
 <p id="shortcut-availability" role="status">正在检查下载文件…</p>

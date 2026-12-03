@@ -65,6 +65,7 @@ with TemporaryDirectory() as directory:
                 page.route('**/api/photos/*', lambda r: r.fulfill(content_type='image/png', body=png(320, 240)))
                 page.route('**/api/photos/*/live', lambda r: r.fulfill(content_type='video/mp4', body=video_bytes))
                 page.goto(origin)
+                page.locator('#username').fill('hanxu')
                 page.locator('#password').fill('browser-test-password')
                 page.get_by_role('button', name='登录', exact=True).click()
                 page.locator('#records-tab').click()

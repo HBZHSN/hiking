@@ -44,12 +44,12 @@ class ShortcutTests(unittest.TestCase):
         data = json.loads(raw) if result['headers']['Content-Type'].startswith('application/json') else raw
         return result['status'], data
 
-    def login(self):
-        self.assertEqual(self.request('/api/login', 'POST', b'{"password":"test-password"}',
+    def login(self, username='hanxu', password='test-password'):
+        self.assertEqual(self.request('/api/login', 'POST', json.dumps({'username': username, 'password': password}).encode(),
                                       CONTENT_TYPE='application/json', HTTP_X_HIKING_REQUEST='1')[0], 200)
 
-    def credential(self):
-        self.login()
+    def credential(self, *credentials):
+        self.login(*credentials)
         status, data = self.request('/api/settings/shortcut-token', 'POST', HTTP_X_HIKING_REQUEST='1')
         self.assertEqual(status, 200)
         self.token = data['token']
@@ -70,6 +70,45 @@ class ShortcutTests(unittest.TestCase):
         self.assertEqual(self.request('/api/shortcut/gpx', HTTP_AUTHORIZATION='Bearer ' + self.token)[0], 404)
         with connect(self.database) as db:
             self.assertNotEqual(db.execute('SELECT digest FROM shortcut_token').fetchone()[0], self.token)
+
+    def test_upload_tokens_scope_imports_and_photo_matching_to_the_account(self):
+        def admin_request(path, method, body):
+            return self.request(path, method, json.dumps(body).encode(),
+                                CONTENT_TYPE='application/json', HTTP_X_HIKING_REQUEST='1')
+
+        self.credential()
+        admin_token = self.token
+        self.login()
+        status, account = admin_request('/api/users', 'POST', {
+            'username': 'uploader', 'password': 'uploader-test-password', 'add_record': True, 'record_view': 'own',
+        })
+        self.assertEqual(status, 201)
+        self.credential('uploader', 'uploader-test-password')
+        uploader_token = self.token
+        self.assertEqual(self.upload('/api/shortcut/gpx/preview?kind=route')[0], 403)
+        self.assertEqual(self.upload('/api/shortcut/gpx?kind=route')[0], 403)
+        status, member = self.upload()
+        self.assertEqual(status, 201)
+        self.assertFalse(member['reused'])
+        self.assertEqual(self.upload()[1]['item_id'], member['item_id'])
+
+        self.token = admin_token
+        status, admin = self.upload()
+        self.assertEqual(status, 201)
+        self.assertFalse(admin['reused'])
+        self.assertNotEqual(admin['item_id'], member['item_id'])
+        self.token = uploader_token
+        self.assertEqual(self.upload(admin['photo_path'], JPEG, HTTP_X_PHOTO_TAKEN_AT=member['start'])[0], 404)
+        status, photo = self.upload('/api/shortcut/photos', JPEG, HTTP_X_PHOTO_TAKEN_AT=member['start'])
+        self.assertEqual(status, 201)
+        self.assertEqual(photo['item_id'], member['item_id'])
+        with connect(self.database) as db:
+            entry = db.execute('SELECT owner_id, route_id FROM items WHERE id=?', (member['item_id'],)).fetchone()
+            self.assertEqual(tuple(entry), (account['id'], None))
+        self.login()
+        self.assertEqual(admin_request(f"/api/users/{account['id']}", 'PATCH', {'add_record': False})[0], 200)
+        self.assertEqual(self.upload()[0], 403)
+        self.assertEqual(self.upload(member['photo_path'], JPEG, HTTP_X_PHOTO_TAKEN_AT=member['start'])[0], 403)
 
     def test_upload_gpx_as_route_and_record(self):
         self.credential()

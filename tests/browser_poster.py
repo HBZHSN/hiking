@@ -388,6 +388,7 @@ with TemporaryDirectory() as temporary:
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.goto(origin)
+                page.locator('#username').fill('hanxu')
                 page.locator('#password').fill(password)
                 page.get_by_role('button', name='登录', exact=True).click()
                 page.get_by_role('heading', name='路线库', exact=True).wait_for()

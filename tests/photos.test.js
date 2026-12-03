@@ -39,7 +39,7 @@ test('a photo batch keeps its original record and matching points when navigatio
   const nodes=new Map(),uploads=[],matched=[],loaded=[];
   const points=[{time:1000}];
   const context=createContext({
-    sharePrefix:'',selected:{id:12,name:'原记录'},stats:{points},photoUploadBusy:false,
+    canChangeItem:()=>true,selected:{id:12,name:'原记录'},stats:{points},photoUploadBusy:false,
     $:id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);},
     parseExif:()=>({}),matchPhotoToTrack:(_exif,received)=>{matched.push(received);return {};},
     compressImage:async()=>({data:'fixture',original:'source-bytes',width:1,height:1}),

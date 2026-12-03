@@ -659,8 +659,18 @@ dialog label{margin:16px 0 7px}
 }
 .login-card h1{margin:22px 0 4px}.login-card>p{margin:0 0 28px;color:var(--muted);font-size:14px}
 .login-card label{margin-bottom:8px}.login-card button{width:100%;margin:20px 0 0;padding:12px;background:var(--green);color:white}
+.login-card label:not(:first-child){margin-top:16px}
 .login-card small{font-size:11px;color:var(--muted)}#error{color:#a43c31}
 .settings-page{max-width:1200px}.settings-card{margin-top:24px;padding:28px;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 18px rgba(20,45,34,.04)}
+.account-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.header-default .account-name{max-width:12em}
+#route-owner{max-width:100%}
+.account-options{margin-top:16px}
+.account-options legend{padding:0;font-size:12px;color:var(--muted)}
+.settings-card .account-options label{display:inline-flex;align-items:center;gap:6px;margin:8px 18px 0 0;font-size:14px;color:inherit;overflow-wrap:anywhere}
+#user-status:empty,#settings-status:empty{display:none}
+#user-status{margin-bottom:0}
+#storage-heading{margin:0}
 .shortcut-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:24px 0}.shortcut-block{min-width:0;padding:20px;border:1px solid var(--line);border-radius:14px;background:#fafbf8}.shortcut-block h3{margin:0 0 12px}.shortcut-block .actions{margin-bottom:0}.shortcut-guide{margin:20px 0}.shortcut-guide summary{color:var(--green)}
 .settings-card li{line-height:1.8;margin:10px 0}.settings-card code{overflow-wrap:anywhere}.settings-card label{margin:16px 0 8px}.settings-card details{border-top:1px solid var(--line);padding-top:16px}
 #shortcut-token{font-family:monospace;overflow-wrap:anywhere}#shortcut-status{color:var(--green)}

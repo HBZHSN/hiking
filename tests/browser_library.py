@@ -1,4 +1,4 @@
-"""Isolated library display regression with fictional records and mocked map resources."""
+"""Check the isolated library and accounts. Optionally pass a Chromium executable."""
 import safety
 
 from pathlib import Path
@@ -193,6 +193,70 @@ def exercise_workflows(page, origin, width):
     expect(page.locator('.library-card')).to_have_count(3)
 
 
+def exercise_accounts(browser, origin, thumbnail, record_name):
+    admin, member = [browser.new_context(viewport={'width': 390, 'height': 900}) for _ in range(2)]
+    for context in (admin, member):
+        context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/') else route.abort())
+        context.route('**/api/items/*/thumbnail', lambda route: route.fulfill(content_type='image/svg+xml', body=thumbnail))
+        context.route('**/api/map-config', lambda route: route.fulfill(status=503, json={'error': '测试地图占位'}))
+    settings, library = admin.new_page(), member.new_page()
+
+    def sign_in(page, name, password):
+        page.goto(origin)
+        page.locator('#username').fill(name)
+        page.locator('#password').fill(password)
+        page.get_by_role('button', name='登录', exact=True).click()
+        expect(page.locator('#current-account')).to_have_text(name)
+
+    sign_in(settings, 'hanxu', 'library-test-password')
+    settings.goto(origin + '/settings.html')
+    settings.locator('#new-username').fill('guest')
+    settings.locator('#new-password').fill('library-guest-password')
+    settings.locator('#record-view').select_option('selected')
+    settings.get_by_role('checkbox', name='hanxu', exact=True).check()
+    settings.locator('#save-user').click()
+    expect(settings.locator('#user-status')).to_have_text('已创建账号 guest')
+    assert settings.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+    sign_in(library, 'guest', 'library-guest-password')
+    expect(library.locator('#open-import')).to_be_hidden()
+    expect(library.locator('#system-settings')).to_be_hidden()
+    library.get_by_role('heading', name=record_name, exact=True).click()
+    expect(library.locator('#route-owner')).to_contain_text('hanxu')
+    for target in ('#open-edit', '#open-share', '#parent-route', '#photo-actions'):
+        expect(library.locator(target)).to_be_hidden()
+
+    settings.locator('#record-view').select_option('own')
+    settings.locator('#add-record').check()
+    settings.locator('#save-user').click()
+    expect(settings.locator('#user-status')).to_have_text('已更新 guest 的权限')
+    library.goto(origin)
+    expect(library.locator('.empty-library')).to_contain_text('暂无记录')
+    library.locator('#open-import').click()
+    expect(library.locator('#import-kind option')).to_have_count(1)
+    expect(library.locator('#import-kind')).to_have_value('record')
+    expect(library.locator('#import-parent')).to_have_value('none')
+    library.locator('#file-input').set_input_files({
+        'name': 'fictional.gpx', 'mimeType': 'application/gpx+xml',
+        'buffer': b'<gpx><trk><name>Guest hike</name><trkseg><trkpt lat="30" lon="119"/>'
+                  b'<trkpt lat="30.1" lon="119.1"/></trkseg></trk></gpx>',
+    })
+    library.locator('#confirm-import').click()
+    expect(library.locator('#route-name')).to_have_text('Guest hike')
+    expect(library.locator('#route-owner')).to_contain_text('guest')
+    expect(library.locator('#open-edit')).to_be_visible()
+    settings.route('**/api/session', lambda route: route.fulfill(json={'authenticated': True}))
+    settings.reload()
+    expect(settings.locator('#shortcut-settings')).to_be_visible()
+    expect(settings.locator('#storage-settings')).to_be_visible()
+    expect(settings.locator('#user-settings')).to_be_hidden()
+    settings.goto(origin)
+    expect(settings.locator('#open-import')).to_be_visible()
+    expect(settings.locator('#current-account')).to_be_hidden()
+    member.close()
+    admin.close()
+
+
 with TemporaryDirectory() as directory:
     app = App(Path(directory) / 'test.sqlite3', 'library-test-password',
               photo_source=Path(directory) / 'album')
@@ -222,7 +286,7 @@ with TemporaryDirectory() as directory:
     thumbnail = '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="288"><rect width="480" height="288" fill="#34483f"/><path d="M40 230L220 40L430 170" fill="none" stroke="#ffdc65" stroke-width="8"/></svg>'
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = p.chromium.launch(executable_path=sys.argv[1] if len(sys.argv) > 1 else None)
             for width in (1440, 1024, 768, 320, 360, 390, 600):
                 print(f'Checking library at {width}px', flush=True)
                 context = browser.new_context(viewport={'width': width, 'height': 1000}, has_touch=width <= 600)
@@ -238,6 +302,7 @@ with TemporaryDirectory() as directory:
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 if width in (1440, 320):
                     page.screenshot(path=f'/tmp/hiking-login-{width}.png', full_page=True)
+                page.locator('#username').fill('hanxu')
                 page.locator('#password').fill('library-test-password')
                 page.get_by_role('button', name='登录', exact=True).click()
                 page.locator('.library-card').wait_for()
@@ -339,8 +404,9 @@ with TemporaryDirectory() as directory:
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     assert not errors, errors
                 context.close()
+            exercise_accounts(browser, origin, thumbnail, names[0])
             browser.close()
-            print('Library display, responsive layout, and three-state table sorting passed.')
+            print('Library layout, table sorting, and user management passed.')
     finally:
         http.shutdown()
         http.server_close()

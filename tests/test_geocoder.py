@@ -125,7 +125,7 @@ class ServerLocationApiTests(unittest.TestCase):
         return captured['status'], result
 
     def login(self):
-        status, _ = self.request('/api/login', 'POST', {'password': 'correct-password'})
+        status, _ = self.request('/api/login', 'POST', {'username': 'hanxu', 'password': 'correct-password'})
         self.assertEqual(status, 200)
 
     def test_api_items_returns_location_and_supports_location_endpoint(self):

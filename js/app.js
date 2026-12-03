@@ -10,6 +10,10 @@ const sharePrefix = location.pathname.match(/^(\/share\/[A-Za-z0-9_-]{43})(?:\/|
 const resource = path => sharePrefix + path;
 let route, stats, map, mapReady = false;
 let items = [], selected = null, tab = 'route', selectionVersion = 0;
+let account = null;
+function canChangeItem(item = selected) {
+  return !!(account && item && (account.is_admin || (item.owner_id === account.id && account[`add_${item.kind}`])));
+}
 let terrain = true, mode = 'satellite', markers = [], cursor, noticeTimer, elevationTask;
 let photos = [], photoMarkers = [], expandedPhoto = null, showPhotos = true, photoUploadBusy = false;
 let photoRequest;
@@ -114,7 +118,7 @@ function updateRoute(next) {
   $('stats-note').hidden = !stats.partialElevation;
   $('stats-note').textContent = '海拔缺失，爬升 / 下降仅含已知数据，难度暂缺。';
   $('sample-elevation').disabled = stats.known === stats.count;
-  $('elevation-actions').hidden = !!sharePrefix || stats.known === stats.count;
+  $('elevation-actions').hidden = !canChangeItem() || stats.known === stats.count;
   $('elevation-note').textContent = `缺失 ${stats.count-stats.known} 个点的海拔`;
   $('stat-hr').textContent = stats.hrMean == null ? '—' : `${Math.round(stats.hrMean)} / ${stats.hrMax} bpm`;
   metric('stat-cad',stats.cadMean,'步/分');
@@ -224,8 +228,11 @@ async function importFile(file) {
     const normalized = normalizeRoute(parsed,system);
     const parentId = kind === 'record' && parent && parent !== 'none' ? Number(parent) : null;
     const saved = await api('/api/items',{method:'POST',body:{name:normalized.name,kind,route_id:parentId,auto_route:kind==='record' && parent==='',track:normalized}});
-    $('import-dialog').close(); tab=kind;
-    await refreshLibrary(); await selectItem(saved.id); notify('已导入');
+    $('import-dialog').close();
+    if (account[`${kind}_view`] !== 'none') tab=kind;
+    await refreshLibrary();
+    if (items.some(item => item.id === saved.id)) await selectItem(saved.id);
+    notify('已导入');
   } catch (err) {
     $('import-status').textContent=`导入失败：${err.message}`; $('import-status').hidden=false;
     if (!$('import-dialog').open) notify(err.message);
@@ -242,7 +249,7 @@ for (const event of ['dragenter','dragover']) drop.addEventListener(event,e => {
 for (const event of ['dragleave','drop']) drop.addEventListener(event,e => {e.preventDefault();drop.classList.remove('drag');});
 drop.addEventListener('drop',e => chooseImportFile(e.dataTransfer.files[0]));
 $('sample-elevation').addEventListener('click',async () => {
-  if (!selected) return;
+  if (!canChangeItem()) return;
   const itemId=selected.id; const task = new AbortController(); elevationTask=task; $('sample-elevation').disabled=true;
   try {
     const next=await fillElevation(route,(done,total) => {
@@ -250,7 +257,7 @@ $('sample-elevation').addEventListener('click',async () => {
     },task.signal);
     if (elevationTask !== task) return;
     next.demFilled=true;
-    const saved=await api(`/api/items/${itemId}`,{method:'PATCH',body:{name:selected.name,notes:selected.notes,kind:selected.kind,route_id:selected.route_id,track:next}});
+    const saved=await api(`/api/items/${itemId}`,{method:'PATCH',body:{name:selected.name,notes:selected.notes,kind:selected.kind,track:next}});
     if(elevationTask !== task) return;
     selected=saved; updateRoute(saved.track); await refreshLibrary(); notify('缺失海拔已补全并保存。');
   } catch(err) {
@@ -496,7 +503,7 @@ function renderPhotos() {
       const badge = document.createElement('span'); badge.className = 'photo-live-badge'; badge.textContent = 'LIVE'; preview.append(badge);
     }
     card.append(preview);
-    if (!sharePrefix) card.append(del);
+    if (canChangeItem()) card.append(del);
     preview.addEventListener('click', () => {
       openPhoto(photo);
       if (photo.point_index != null) showPoint(photo.point_index);
@@ -523,7 +530,7 @@ async function loadPhotos(itemId) {
 }
 
 async function uploadPhotos(files) {
-  if (sharePrefix || !selected || !files || !files.length || photoUploadBusy) return;
+  if (!canChangeItem() || !files || !files.length || photoUploadBusy) return;
   const itemId=selected.id, itemName=selected.name, points=stats?.points || [];
   files=Array.from(files);photoUploadBusy=true;$('photo-file-input').disabled=true;
   const statusEl = $('photo-upload-status');
@@ -1045,9 +1052,10 @@ function renderParentOptions() {
   const routes=items.filter(item=>item.kind==='route');
   for(const id of ['import-parent','item-parent']) {
     const value=$(id).value;
-    const defaults=id==='import-parent' ? [new Option('自动创建同名路线',''),new Option('不关联路线','none')] : [new Option('不关联路线','')];
+    const defaults=id==='import-parent' ? [new Option('不关联路线','none')] : [new Option('不关联路线','')];
+    if (id==='import-parent' && account?.add_route) defaults.unshift(new Option('自动创建同名路线',''));
     $(id).replaceChildren(...defaults,...routes.map(item=>new Option(item.name,item.id)));
-    $(id).value=[...$(id).options].some(option=>option.value===value)?value:'';
+    $(id).value=[...$(id).options].some(option=>option.value===value)?value:defaults[0].value;
   }
 }
 function showLibrary() {
@@ -1210,8 +1218,13 @@ function renderLibrary() {
   if(!visible.length){
     const empty=document.createElement('div');empty.className='empty-library';
     const filtered=items.some(item=>item.kind===tab);
-    const title=document.createElement('span');title.textContent=filtered?'没有符合条件的条目':tab==='route'?'暂无路线':'暂无记录';
-    empty.append(title,button(filtered?'清除筛选':'导入文件',()=>$(filtered?'reset-filters':'open-import').click(),'primary'));
+    const kindLabel=tab==='route'?'路线':'记录';
+    const title=document.createElement('span');
+    title.textContent=account?.[`${tab}_view`]==='none'?`没有查看${kindLabel}的权限`:filtered?'没有符合条件的条目':`暂无${kindLabel}`;
+    empty.append(title);
+    if (filtered || account?.[`add_${tab}`]) {
+      empty.append(button(filtered?'清除筛选':'导入文件',()=>$(filtered?'reset-filters':'open-import').click(),'primary'));
+    }
     list.append(empty);
   }
 }
@@ -1270,9 +1283,12 @@ async function selectItem(id, {historyUpdate=true}={}) {
   $('library-view').hidden=true;$('detail-view').hidden=false;$('workspace').hidden=false;
   $('header-library').hidden=true;$('header-detail').hidden=false;
   $('parent-route').hidden=!!sharePrefix || !data.route_id;
+  $('open-edit').hidden=$('open-share').hidden=$('photo-actions').hidden=!canChangeItem();
   $('open-poster').hidden=!!sharePrefix || data.kind!=='record';
-  $('open-photo-sync').hidden=!!sharePrefix || data.kind!=='record';
+  $('open-photo-sync').hidden=!account?.is_admin || data.kind!=='record';
   $('open-photo-sync').href=`photo-sync.html?item=${id}`;
+  $('route-owner').hidden=!!sharePrefix || !data.owner;
+  $('route-owner').textContent=`上传者 · ${data.owner ?? ''}`;
   $('item-days').value=data.track.days ?? '';
   document.title=data.name+' · Hiking';
   $('detail').hidden=false;$('profile-card').hidden=false;
@@ -1332,7 +1348,7 @@ $('reset-elevation').addEventListener('click',()=>{
   renderElevationPreview();
 });
 $('open-edit').addEventListener('click',()=>{
-  if(!selected || sharePrefix)return;
+  if(!canChangeItem())return;
   renderParentOptions();$('item-name').value=selected.name;$('item-notes').value=selected.notes;
   $('item-days').value=selected.track.days ?? '';$('item-parent').value=selected.route_id ?? '';
   const windowMeters=selected.track.elevationWindow ?? DEFAULT_ELEVATION_WINDOW;
@@ -1353,18 +1369,19 @@ $('open-edit').addEventListener('click',()=>{
 $('close-edit').addEventListener('click',()=>{if(!editBusy)$('edit-dialog').close();});
 $('edit-dialog').addEventListener('cancel',event=>{if(editBusy)event.preventDefault();});
 $('edit-item').addEventListener('submit',async event=>{
-  event.preventDefault();if(!selected || editBusy) return;
+  event.preventDefault();if(!canChangeItem() || editBusy) return;
   editBusy=true;$('edit-fields').disabled=true;$('close-edit').disabled=true;$('edit-error').hidden=true;
   $('save-item').textContent='正在保存…';
   try {
     const id=selected.id;
     const requestedDays=$('item-days').value===''?null:Number($('item-days').value);
     const elevationWindow=windowSlider.valueAsNumber, elevationThreshold=thresholdSlider.valueAsNumber;
+    const parent=$('item-parent').value;
     const saved=await api(`/api/items/${id}`,{method:'PATCH',body:{
       name:$('item-name').value,notes:$('item-notes').value,kind:selected.kind,days:requestedDays,
       elevationWindow:elevationWindow===DEFAULT_ELEVATION_WINDOW ? null : elevationWindow,
       elevationThreshold:elevationThreshold===DEFAULT_ELEVATION_THRESHOLD ? null : elevationThreshold,
-      route_id:selected.kind==='record' && $('item-parent').value ? Number($('item-parent').value) : null
+      ...(selected.kind==='record' && (parent || selected.route_id) ? {route_id:parent ? Number(parent) : null} : {})
     }});
     if((saved.track.days ?? null)!==requestedDays)throw new Error('天数未保存：请重启后端服务后重试。');
     if((saved.track.elevationWindow ?? DEFAULT_ELEVATION_WINDOW)!==elevationWindow ||
@@ -1377,7 +1394,7 @@ $('edit-item').addEventListener('submit',async event=>{
   finally {editBusy=false;$('edit-fields').disabled=false;$('close-edit').disabled=false;$('save-item').textContent='保存修改';}
 });
 $('delete-item').addEventListener('click',async()=>{
-  if(!selected || !confirm(`删除“${selected.name}”？${selected.kind==='route'?'关联的徒步记录会保留。':'此操作无法撤销。'}`)) return;
+  if(!canChangeItem() || !confirm(`删除“${selected.name}”？${selected.kind==='route'?'关联的徒步记录会保留。':'此操作无法撤销。'}`)) return;
   editBusy=true;$('edit-fields').disabled=true;$('close-edit').disabled=true;
   try {const id=selected.id;await api(`/api/items/${id}`,{method:'DELETE'});if(selected?.id===id){history.replaceState(null,'',selectionUrl(null));showLibrary();}await refreshLibrary();notify('已删除');}
   catch(error){$('edit-error').textContent=error.message;$('edit-error').hidden=false;}
@@ -1389,7 +1406,7 @@ $('export-item').addEventListener('click',()=>{
   const link=document.createElement('a');link.href=url;link.download=route.name+'.gpx';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 $('open-share').addEventListener('click',()=>{
-  if (!selected) return;
+  if (!canChangeItem()) return;
   $('share-name').textContent=selected.name;
   $('share-days').value=7;
   $('share-result').hidden=true;
@@ -1409,7 +1426,7 @@ $('open-poster').addEventListener('click', async () => {
   }
 });
 $('create-share').addEventListener('submit',async event=>{
-  event.preventDefault();if (!selected) return;
+  event.preventDefault();if (!canChangeItem()) return;
   $('generate-share').disabled=true;
   try {
     const result=await api(`/api/items/${selected.id}/shares`,{method:'POST',body:{expires_in_days:Number($('share-days').value)}});
@@ -1447,8 +1464,14 @@ window.addEventListener('popstate',async()=>{
 });
 $('parent-route').addEventListener('click',()=>{if(selected?.route_id)selectItem(selected.route_id).catch(error=>notify(error.message));});
 $('open-import').addEventListener('click',()=>{
-  $('import-form').reset();$('import-kind').value=tab;renderParentOptions();
-  $('import-parent-field').hidden=tab!=='record';chooseImportFile(null);$('import-dialog').showModal();
+  if (!account?.add_route && !account?.add_record) return;
+  $('import-form').reset();
+  const types=[['路线','route'],['记录','record']].filter(([,type])=>account[`add_${type}`]);
+  $('import-kind').replaceChildren(...types.map(([text,value])=>new Option(text,value)));
+  if (types.some(([,type])=>type===tab)) $('import-kind').value=tab;
+  renderParentOptions();
+  $('import-parent-field').hidden=$('import-kind').value!=='record';
+  chooseImportFile(null);$('import-dialog').showModal();
 });
 $('close-import').addEventListener('click',()=>$('import-dialog').close());
 for(const layout of ['cards','table'])$(layout+'-view').addEventListener('click',()=>{
@@ -1561,6 +1584,16 @@ if (sharePrefix) {
   } catch(error) {$('share-status').textContent=error.message;}
 } else {
   try {
+    const {user}=await api('/api/session');
+    // A running version may still serve the previous single-account session response.
+    account=user ?? {is_admin:true, add_route:true, add_record:true, route_view:'all', record_view:'all'};
+    $('current-account').textContent=user?.username ?? '';
+    $('current-account').title=user?.username ?? '';
+    $('current-account').hidden=!user;
+    $('open-import').hidden=!account.add_route && !account.add_record;
+    $('system-settings').hidden=!account.is_admin && !account.manage_users && $('open-import').hidden;
+    $('map-tab').hidden=account.route_view==='none' && account.record_view==='none';
+    if (account.route_view==='none' && account.record_view!=='none') tab='record';
     await refreshLibrary();
     const id=Number(new URLSearchParams(location.search).get('item'));
     const entry=items.find(item=>item.id===id);
@@ -1585,6 +1618,7 @@ $('photo-file-input').addEventListener('change', e => uploadPhotos(e.target.file
 const photosSection = $('photos-section');
 for (const ev of ['dragenter', 'dragover']) {
   photosSection.addEventListener(ev, e => {
+    if (!canChangeItem()) return;
     e.preventDefault();
     photosSection.classList.add('drag-over');
   });

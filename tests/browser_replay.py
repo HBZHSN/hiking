@@ -58,6 +58,7 @@ with TemporaryDirectory() as directory:
                     dict(id=i, filename=f'虚构沿途照片{i}.png', point_index=5, lat=None, lng=None) for i in range(3, 61)]))
                 page.route('**/api/photos/*', lambda r: r.fulfill(content_type='image/png', body=png(320, 240)))
                 page.goto(origin)
+                page.locator('#username').fill('hanxu')
                 page.locator('#password').fill('browser-test-password')
                 page.get_by_role('button', name='登录', exact=True).click()
                 page.locator('#records-tab').click()

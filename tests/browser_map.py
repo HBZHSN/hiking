@@ -58,6 +58,7 @@ with TemporaryDirectory() as directory:
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.goto(origin)
+                page.locator('#username').fill('hanxu')
                 page.locator('#password').fill('map-test-password')
                 page.get_by_role('button', name='登录', exact=True).click()
                 page.locator('#routes-tab').wait_for()

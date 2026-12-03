@@ -1,6 +1,8 @@
 import safety  # Install protection before importing application code.
 import base64
 import copy
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -25,22 +27,22 @@ class ConfigTests(unittest.TestCase):
             env = Path(directory) / '.env'
             env.write_text('HIKING_PASSWORD=file-test-password\nPHOTO_SOURCE=\n')
             self.assertEqual(config()['HIKING_PASSWORD'], 'file-test-password')
+            self.assertEqual(config()['HIKING_ADMIN_PASSWORD'], '123456')
             self.assertEqual(config()['PHOTO_SOURCE'], str(Path(directory) / '.local/photo-source'))
             album = str(Path(directory) / 'album')
             env.write_text(f'HIKING_PASSWORD=file-test-password\nPHOTO_SOURCE={album}\n')
             self.assertEqual(config()['PHOTO_SOURCE'], album)
             override = str(Path(directory) / 'override')
-            with patch.dict(os.environ, {'HIKING_PASSWORD': 'changed-password', 'PHOTO_SOURCE': override}):
-                self.assertEqual(config()['HIKING_PASSWORD'], 'changed-password')
+            with patch.dict(os.environ, {'HIKING_ADMIN_PASSWORD': 'changed-password', 'PHOTO_SOURCE': override}):
+                self.assertEqual(config()['HIKING_ADMIN_PASSWORD'], 'changed-password')
                 self.assertEqual(config()['PHOTO_SOURCE'], override)
 
-    def test_missing_short_and_placeholder_passwords_are_rejected(self):
+    def test_invalid_admin_password_overrides_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory, patch('backend.server.ROOT', Path(directory)), patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(RuntimeError):
-                config()
-            for password in ('', '12345', 'replace-with-a-long-private-password'):
+            self.assertEqual(config()['HIKING_ADMIN_PASSWORD'], '123456')
+            for password in ('12345', 'replace-with-a-long-private-password'):
                 with self.subTest(password=password):
-                    (Path(directory) / '.env').write_text(f'HIKING_PASSWORD={password}\n')
+                    (Path(directory) / '.env').write_text(f'HIKING_ADMIN_PASSWORD={password}\n')
                     with self.assertRaises(RuntimeError):
                         config()
 
@@ -56,12 +58,12 @@ class BackendTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def request(self, path, method='GET', body=None, origin=None, marker='1'):
+    def request(self, path, method='GET', body=None, origin=None, marker='1', **headers):
         raw = json.dumps(body).encode() if body is not None else b''
         env = {'PATH_INFO':path, 'REQUEST_METHOD':method, 'CONTENT_TYPE':'application/json',
                'CONTENT_LENGTH':str(len(raw)), 'wsgi.input':io.BytesIO(raw),
                'HTTP_COOKIE':self.cookie, 'HTTP_HOST':'localhost:8010', 'REMOTE_ADDR':'127.0.0.1',
-               'HTTP_X_HIKING_REQUEST':marker}
+               'HTTP_X_HIKING_REQUEST':marker, **headers}
         if origin:
             env['HTTP_ORIGIN'] = origin
         captured = {}
@@ -75,8 +77,150 @@ class BackendTests(unittest.TestCase):
             result = json.loads(result)
         return captured['status'], result
 
-    def login(self):
-        self.assertEqual(self.request('/api/login', 'POST', {'password':'correct-password'})[0], 200)
+    def login(self, username='hanxu', password='correct-password'):
+        self.assertEqual(self.request('/api/login', 'POST', {'username': username, 'password': password})[0], 200)
+
+    def account(self, username, **permissions):
+        status, account = self.request('/api/users', 'POST', {
+            'username': username, 'password': 'user-test-password', **permissions,
+        })
+        self.assertEqual(status, 201, account)
+        return account
+
+    def test_admin_creates_accounts_and_delegates_user_management(self):
+        data = {'username': 'member', 'password': 'user-test-password'}
+        self.assertEqual(self.request('/api/users', 'POST', data)[0], 401)
+        self.assertEqual(self.request('/api/register', 'POST', data)[0], 401)
+        self.login()
+        member = self.account('member')
+        manager = self.account('manager', manage_users=True)
+        self.assertEqual(self.request('/api/users', 'POST', {**data, 'username': 'MEMBER'})[0], 409)
+        for bad in ([], [0], [False], [999]):
+            self.assertEqual(self.request(f"/api/users/{member['id']}", 'PATCH',
+                                          {'record_view': 'selected', 'record_owner_ids': bad})[0], 400)
+        self.assertEqual(self.request('/api/users/1', 'PATCH', {'manage_users': False})[0], 403)
+        accounts = self.request('/api/users')[1]
+        self.assertNotIn('password', json.dumps(accounts))
+        with connect(self.db) as db:
+            passwords = db.execute('SELECT password_hash FROM users WHERE id!=1').fetchall()
+            self.assertNotEqual(passwords[0][0], passwords[1][0])
+        self.login('member', 'user-test-password')
+        self.assertEqual(self.request('/api/session')[1]['user'], member)
+        self.assertEqual(self.request('/api/users')[0], 403)
+        self.assertEqual(self.request('/api/users', 'POST', {**data, 'username': 'extra'})[0], 403)
+        self.assertEqual(self.create()[0], 403)
+        self.assertEqual(self.create('record')[0], 403)
+        self.login('manager', 'user-test-password')
+        self.assertEqual(self.request('/api/users')[0], 200)
+        self.assertEqual(self.request(f"/api/users/{manager['id']}", 'PATCH', {'add_record': True})[0], 403)
+        self.assertEqual(self.request('/api/users', 'POST',
+                                      {**data, 'username': 'extra', 'manage_users': True})[0], 403)
+        added = self.account('extra', route_view='own', record_view='selected', record_owner_ids=['self', 1])
+        self.assertEqual(added['record_owner_ids'], [1, added['id']])
+        self.assertEqual(self.request(f"/api/users/{member['id']}", 'PATCH', {'record_view': 'own'})[0], 200)
+
+    def test_item_visibility_and_owned_mutations_follow_current_permissions(self):
+        self.login()
+        admin_cookie = self.cookie
+        route = self.create()[1]
+        record = self.create('record', route['id'])[1]
+        photo = self.request(f"/api/items/{record['id']}/photos", 'POST',
+                             {'data': 'aGVsbG8=', 'width': 10, 'height': 10})[1]
+        alice = self.account('alice', add_route=True, add_record=True, route_view='own', record_view='own')
+        bob = self.account('bob', add_record=True, record_view='selected', record_owner_ids=['self', 1])
+
+        self.login('alice', 'user-test-password')
+        status, own = self.create('record', auto_route=True, owner_id=1)
+        self.assertEqual(status, 201)
+        self.assertEqual(own['owner_id'], alice['id'])
+        self.assertEqual(own['owner'], 'alice')
+        mine = self.request('/api/items')[1]
+        self.assertEqual({entry['id'] for entry in mine}, {own['id'], own['route_id']})
+        self.assertTrue(all(entry['owner_id'] == alice['id'] for entry in mine))
+        self.assertNotEqual(own['route_id'], route['id'])
+        self.assertEqual(self.create('record', route['id'])[0], 400)
+        self.assertEqual(self.request(f"/api/items/{own['id']}/photo-sync/scan", 'POST', {})[0], 403)
+        for path in (f"/api/items/{record['id']}", f"/api/items/{record['id']}/location",
+                     f"/api/items/{record['id']}/thumbnail", f"/api/items/{record['id']}/photos",
+                     *(f"/api/photos/{photo['id']}{suffix}" for suffix in ('', '/live', '/original'))):
+            self.assertEqual(self.request(path)[0], 404, path)
+
+        self.login('bob', 'user-test-password')
+        bob_cookie = self.cookie
+        self.assertEqual(self.create()[0], 403)
+        status, own_bob = self.create('record', auto_route=True)
+        self.assertEqual(status, 201)
+        self.assertIsNone(own_bob['route_id'])
+        record_path = f"/api/items/{record['id']}"
+        self.assertEqual({entry['id'] for entry in self.request('/api/items')[1]}, {own_bob['id'], record['id']})
+        self.assertIsNone(self.request(record_path)[1]['route_id'])
+        self.assertEqual(self.request(f"/api/photos/{photo['id']}"), (200, b'hello'))
+        for method, path in [('PATCH', record_path), ('DELETE', record_path),
+                             ('DELETE', f"/api/photos/{photo['id']}"),
+                             ('POST', f'{record_path}/photos'), ('POST', f'{record_path}/shares')]:
+            self.assertEqual(self.request(path, method, {})[0], 403, path)
+        own_path = f"/api/items/{own_bob['id']}"
+        update = {'kind': 'record', 'name': 'Bob 的记录'}
+        self.assertEqual(self.request(own_path, 'PATCH', update)[0], 200)
+        self.assertEqual(self.request('/api/settings/storage')[0], 403)
+
+        self.cookie = admin_cookie
+        self.assertEqual(self.request(own_path, 'PATCH', {**update, 'route_id': route['id']})[0], 200)
+        bob_path = f"/api/users/{bob['id']}"
+        self.assertEqual(self.request(bob_path, 'PATCH', {'record_view': 'own'})[0], 200)
+        self.cookie = bob_cookie
+        self.assertEqual(self.request(record_path)[0], 404)
+        self.assertEqual(self.request(f"/api/photos/{photo['id']}")[0], 404)
+        self.assertEqual(self.request(own_path, 'PATCH', update)[0], 200)
+        self.cookie = admin_cookie
+        self.assertEqual(self.request(own_path)[1]['route_id'], route['id'])
+        self.assertEqual(self.request(bob_path, 'PATCH', {'route_view': 'all', 'record_view': 'all',
+                                                         'add_record': False})[0], 200)
+        self.cookie = bob_cookie
+        self.assertEqual(len(self.request('/api/items')[1]), 5)
+        self.assertEqual(self.request(own_path, 'PATCH', update)[0], 403)
+
+    def test_legacy_data_migrates_to_hanxu_with_live_shares_and_shortcuts(self):
+        legacy = self.db.with_name('old.sqlite3')
+        previous_password = 'legacy-test-password'
+        cookie, share, credential = ('A' * 43, 'B' * 43, 'C' * 43)
+        key = hashlib.sha256(previous_password.encode()).digest()
+        def digest(token):
+            return hmac.new(key, token.encode(), hashlib.sha256).hexdigest()
+        with connect(legacy) as db:
+            db.executescript("""
+                CREATE TABLE items (
+                    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+                    notes TEXT NOT NULL DEFAULT '', route_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+                    track TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT '2026-01-01'
+                );
+                CREATE TABLE sessions (token TEXT PRIMARY KEY, expires REAL NOT NULL);
+                CREATE TABLE shares (token TEXT PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id), expires REAL NOT NULL);
+                CREATE TABLE shortcut_token (id INTEGER PRIMARY KEY CHECK(id=1), digest TEXT NOT NULL);
+            """)
+            db.execute("INSERT INTO items(id, kind, name, track) VALUES(1,'route','原路线',?)", (json.dumps(TRACK),))
+            db.execute("INSERT INTO items(id, kind, name, route_id, track) VALUES(2,'record','原记录',1,?)", (json.dumps(TRACK),))
+            db.execute('INSERT INTO sessions VALUES(?,4102444800)', (digest(cookie),))
+            db.execute('INSERT INTO shares VALUES(?,2,4102444800)', (digest(share),))
+            db.execute('INSERT INTO shortcut_token VALUES(1,?)', (digest(credential),))
+
+        self.app = App(legacy, legacy_password=previous_password)
+        self.cookie = f'hiking_session={cookie}'
+        self.assertEqual(self.request('/api/items')[0], 401)
+        self.assertEqual(self.request(f'/share/{share}/api/items/2')[1]['owner'], 'hanxu')
+        self.assertEqual(self.request('/api/shortcut/gpx', HTTP_AUTHORIZATION=f'Bearer {credential}')[1]['error'],
+                         '快捷指令仅可导入 GPX 和照片')
+        self.assertEqual(self.request('/api/login', 'POST', {'username': 'hanxu', 'password': previous_password})[0], 401)
+        self.login(password='123456')
+        self.assertEqual([(entry['id'], entry['owner'], entry['route_id']) for entry in self.request('/api/items')[1]],
+                         [(2, 'hanxu', 1), (1, 'hanxu', None)])
+        uploader = self.account('new-uploader', add_route=True, route_view='own')
+        self.login('new-uploader', 'user-test-password')
+        new_item = self.create()[1]
+        self.app = App(legacy, legacy_password=previous_password)
+        self.assertEqual(self.request(f"/api/items/{new_item['id']}")[1]['owner_id'], uploader['id'])
+        with connect(legacy) as db:
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
     def test_poster_original_is_retained_private_and_removed_with_photo(self):
         self.login()
@@ -149,9 +293,10 @@ class BackendTests(unittest.TestCase):
         self.assertGreater(data['disk_total_bytes'], data['disk_free_bytes'])
 
     def test_initial_six_character_password_login(self):
-        self.app = App(self.db, '123456')
-        self.assertEqual(self.request('/api/login', 'POST', {'password': 'wrong'})[0], 401)
-        self.assertEqual(self.request('/api/login', 'POST', {'password': '123456'})[0], 200)
+        self.app = App(self.db)
+        self.assertEqual(self.request('/api/login', 'POST', {'username': 'hanxu', 'password': 'wrong'})[0], 401)
+        self.assertEqual(self.request('/api/login', 'POST', {'password': '123456'})[0], 401)
+        self.login(password='123456')
         self.assertEqual(self.request('/api/items')[0], 200)
 
     def create(self, kind='route', route_id=None, **extra):
@@ -163,7 +308,7 @@ class BackendTests(unittest.TestCase):
         for path in ['/api/items','/index.html','/js/app.js','/.env','/data/hiking.sqlite3']:
             self.assertEqual(self.request(path)[0], 401)
         self.assertIn(b'password', self.request('/')[1])
-        self.assertEqual(self.request('/api/login','POST',{'password':'wrong'})[0],401)
+        self.assertEqual(self.request('/api/login','POST',{'username':'hanxu','password':'wrong'})[0],401)
         self.login()
         for path in ['/.env','/data/hiking.sqlite3','/../backend/server.py','/backend/server.py']:
             self.assertEqual(self.request(path)[0],404)
@@ -381,8 +526,8 @@ class BackendTests(unittest.TestCase):
 
     def test_login_throttle_expiry_and_password_rotation(self):
         for _ in range(10):
-            self.assertEqual(self.request('/api/login','POST',{'password':'wrong'})[0],401)
-        self.assertEqual(self.request('/api/login','POST',{'password':'correct-password'})[0],429)
+            self.assertEqual(self.request('/api/login','POST',{'username':'hanxu','password':'wrong'})[0],401)
+        self.assertEqual(self.request('/api/login','POST',{'username':'hanxu','password':'correct-password'})[0],429)
         with connect(self.db) as db:
             db.execute('UPDATE attempts SET reset=0')
         self.login()

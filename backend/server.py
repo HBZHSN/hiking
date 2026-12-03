@@ -25,12 +25,48 @@ from backend.thumbnail import thumbnail
 from backend.metrics import summarize
 from backend.storage import connect, ensure_route_for_record, initialize, item, photo_item, save
 from backend.shortcut_upload import import_gpx, prepare_photo
-from backend import photo_sync, live_photos
+from backend import photo_sync, live_photos, users
 
 ROOT = Path(__file__).resolve().parent.parent
 LIMIT = 20 * 1024 * 1024
 PHOTO_LIMIT = 15 * 1024 * 1024
 PHOTO_BODY_LIMIT = 2 * LIMIT + 64 * 1024
+ITEMS_QUERY = '''
+    SELECT items.*, users.username AS owner, item_locations.location
+    FROM items JOIN users ON users.id=items.owner_id
+    LEFT JOIN item_locations ON items.id=item_locations.item_id
+'''
+
+
+def visible_item(db, user, identifier):
+    if type(identifier) is not int or not 0 < identifier < 2**63:
+        return None
+    scope, params = users.item_visibility(user)
+    return db.execute(f'SELECT kind, owner_id FROM items WHERE id=? AND {scope}',
+                      (identifier, *params)).fetchone()
+
+
+def require_item(db, user, identifier, *, write=False):
+    row = visible_item(db, user, identifier)
+    if not row:
+        raise LookupError('条目不存在')
+    if write and not users.can_edit(user, row):
+        raise users.AccessDenied('没有修改此条目的权限')
+
+
+def check_parent(db, user, identifier):
+    if identifier is not None:
+        parent = visible_item(db, user, identifier)
+        if not parent or parent['kind'] != 'route':
+            raise ValueError('关联路线不存在')
+
+
+def item_response(db, user, row):
+    result = item(row)
+    parent = result['route_id']
+    if user is not None and parent is not None and not visible_item(db, user, parent):
+        result['route_id'] = None
+    return result
 
 
 def photo_bytes(encoded):
@@ -53,21 +89,26 @@ def config():
                 if sep:
                     values[key.strip()] = value.strip().strip('\"\'')
     values.update(os.environ)
-    if len(values.get('HIKING_PASSWORD', '')) < 6 or values['HIKING_PASSWORD'] == 'replace-with-a-long-private-password':
-        raise RuntimeError('请在 .env 中设置至少 6 位的 HIKING_PASSWORD')
+    password = values.get('HIKING_ADMIN_PASSWORD') or users.DEFAULT_ADMIN_PASSWORD
+    if not users.valid_password(password) or password == 'replace-with-a-long-private-password':
+        raise RuntimeError('HIKING_ADMIN_PASSWORD 须为 6～1024 位')
+    values['HIKING_ADMIN_PASSWORD'] = password
     values['PHOTO_SOURCE'] = values.get('PHOTO_SOURCE') or str(ROOT / photo_sync.DEFAULT_SOURCE)
     return values
 
 
 class App:
-    def __init__(self, database, password, secure=False, tianditu_key="", photo_source=None):
+    def __init__(self, database, password=users.DEFAULT_ADMIN_PASSWORD, secure=False,
+                 tianditu_key="", photo_source=None, *, legacy_password=None):
         self.tianditu_key = tianditu_key
         self.photo_source = (Path(photo_source) if photo_source is not None
                              else Path(database).parent / 'photo-source').expanduser().resolve()
         self.database = database
-        self.password = hashlib.sha256(password.encode()).digest()
         self.secure = secure
-        initialize(database)
+        if not users.valid_password(password):
+            raise ValueError('管理员密码须为 6～1024 位')
+        self.signing_key = initialize(database, password)
+        self.legacy_key = hashlib.sha256(legacy_password.encode()).digest() if legacy_password else None
         self.album_index = photo_sync.AlbumIndex(database)
 
     def resolve_item_location(self, db, item_id, track):
@@ -126,6 +167,8 @@ class App:
     def __call__(self, env, start_response):
         try:
             status, payload, headers = self.handle(env)
+        except users.AccessDenied as exc:
+            status, payload, headers = 403, {'error': str(exc)}, []
         except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
             status, payload, headers = 400, {'error': str(exc) or '请求无效'}, []
         except LookupError as exc:
@@ -158,6 +201,35 @@ class App:
             raise ValueError('请求必须为对象')
         return value
 
+    def login(self, env):
+        data = self.body(env)
+        address, now = env.get('REMOTE_ADDR', ''), time.time()
+        name, supplied = data.get('username'), data.get('password')
+        with connect(self.database) as db:
+            recent = 'SELECT count FROM attempts WHERE address=? AND reset>=?'
+            attempt = db.execute(recent, (address, now)).fetchone()
+            if attempt and attempt['count'] >= 10:
+                return 429, {'error': '尝试过多，请在 15 分钟后重试'}, []
+            user = None
+            if isinstance(name, str) and 0 < len(name.strip()) <= 64:
+                user = db.execute('SELECT * FROM users WHERE username=?', (name.strip(),)).fetchone()
+            verified = users.password_matches(supplied, user['password_hash'] if user else bytes(48))
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('DELETE FROM attempts WHERE reset < ?', (now,))
+            attempt = db.execute(recent, (address, now)).fetchone()
+            if attempt and attempt['count'] >= 10:
+                return 429, {'error': '尝试过多，请在 15 分钟后重试'}, []
+            if not user or not verified:
+                db.execute('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(address) DO UPDATE SET count=count+1',
+                           (address, now + 900))
+                return 401, {'error': '账号或密码错误'}, []
+            db.execute('DELETE FROM attempts WHERE address=?', (address,))
+            db.execute('DELETE FROM sessions WHERE expires < ?', (now,))
+            token = secrets.token_urlsafe(32)
+            db.execute('INSERT INTO sessions(token, expires, user_id) VALUES(?,?,?)',
+                       (self.digest(token), now + 604800, user['id']))
+        return 200, {'ok': True}, [self.cookie(token)]
+
     def handle(self, env):
         raw_path = env.get('PATH_INFO', '')
         if '?' in raw_path:
@@ -183,23 +255,7 @@ class App:
             if env.get('HTTP_X_HIKING_REQUEST') != '1' or (origin and urlsplit(origin).netloc != env.get('HTTP_HOST')):
                 return 403, {'error': '请求来源无效'}, []
         if path == '/api/login' and method == 'POST':
-            data = self.body(env)
-            address, now = env.get('REMOTE_ADDR', ''), time.time()
-            with connect(self.database) as db:
-                db.execute('BEGIN IMMEDIATE')
-                db.execute('DELETE FROM attempts WHERE reset < ?', (now,))
-                attempt = db.execute('SELECT * FROM attempts WHERE address=?', (address,)).fetchone()
-                if attempt and attempt['count'] >= 10:
-                    return 429, {'error': '尝试过多，请在 15 分钟后重试'}, []
-                supplied = data.get('password', '')
-                if not isinstance(supplied, str) or not hmac.compare_digest(hashlib.sha256(supplied.encode()).digest(), self.password):
-                    db.execute('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(address) DO UPDATE SET count=count+1', (address, now + 900))
-                    return 401, {'error': '密码错误'}, []
-                db.execute('DELETE FROM attempts WHERE address=?', (address,))
-                db.execute('DELETE FROM sessions WHERE expires < ?', (now,))
-                token = secrets.token_urlsafe(32)
-                db.execute('INSERT INTO sessions VALUES(?,?)', (self.digest(token), now + 604800))
-            return 200, {'ok': True}, [self.cookie(token)]
+            return self.login(env)
         cookies = SimpleCookie()
         try:
             cookies.load(env.get('HTTP_COOKIE', ''))
@@ -208,13 +264,18 @@ class App:
         token = cookies.get('hiking_session')
         digest = self.digest(token.value if token else '')
         with connect(self.database) as db:
-            authenticated = db.execute('SELECT 1 FROM sessions WHERE token=? AND expires>?', (digest, time.time())).fetchone()
+            user = None
+            if token and not share_match and not shortcut_request:
+                user = db.execute('''
+                    SELECT users.* FROM sessions JOIN users ON users.id=sessions.user_id
+                    WHERE sessions.token=? AND sessions.expires>?
+                ''', (digest, time.time())).fetchone()
             if share_match:
                 share_token, suffix = share_match.groups()
                 share_prefix = f'/share/{share_token}'
                 path = suffix or '/'
-                share = db.execute('SELECT * FROM shares WHERE token=? AND expires>?',
-                                   (self.digest(share_token), time.time())).fetchone()
+                share = db.execute('SELECT * FROM shares WHERE token IN (?,?) AND expires>?',
+                                   (*self.token_digests(share_token), time.time())).fetchone()
                 if not share:
                     if path in ('/', '/index.html'):
                         body = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no"><title>分享已失效 · Hiking</title><link rel="stylesheet" href="/style.css"><body class="login-page"><main class="login-card"><h1>分享链接已过期或失效</h1><p>请联系分享者获取新的链接。</p></main></body></html>'
@@ -237,48 +298,91 @@ class App:
                     allowed.add(path)
                 if path not in allowed and not re.fullmatch(r'/api/tiles/(tianditu|dem)/[^/]+/\d+/\d+/\d+', path):
                     return 404, {'error': '此链接仅可查看分享的路线或记录'}, []
-                authenticated = True
             if shortcut_request:
                 authorization = env.get('HTTP_AUTHORIZATION', '')
                 upload_token = authorization[7:] if authorization.startswith('Bearer ') else ''
-                credential = db.execute('SELECT digest FROM shortcut_token WHERE id=1').fetchone()
-                if not upload_token or not credential or not hmac.compare_digest(credential['digest'], self.digest(upload_token)):
+                if upload_token:
+                    user = db.execute('''
+                        SELECT users.* FROM shortcut_token JOIN users ON users.id=shortcut_token.user_id
+                        WHERE shortcut_token.digest IN (?,?)
+                    ''', self.token_digests(upload_token)).fetchone()
+                if not user:
                     return 401, {'error': '上传凭证无效，请在系统设置中重新生成'}, []
                 if path in ('/api/shortcut/gpx', '/api/shortcut/gpx/preview') and method == 'POST':
                     preview = path.endswith('/preview')
-                    return (200 if preview else 201), import_gpx(db, env, preview=preview), []
+                    return (200 if preview else 201), import_gpx(db, env, user, preview=preview), []
                 upload = re.fullmatch(r'/api/shortcut/items/(\d+)/photos', path)
                 if path == '/api/shortcut/photos' or upload:
                     if method != 'POST':
                         return 404, {'error': '快捷指令仅可导入 GPX 和照片'}, []
+                    if not user['add_record']:
+                        raise users.AccessDenied('没有新增记录的权限')
                     specified_id = int(upload.group(1)) if upload else None
                     db.execute('BEGIN IMMEDIATE')
-                    item_id, shortcut_data, photo_digest = prepare_photo(db, env, specified_id)
+                    item_id, shortcut_data, photo_digest = prepare_photo(db, env, user, specified_id)
                     if item_id is None and shortcut_data.get('skipped'):
                         return 200, shortcut_data, []
                     existing = db.execute('SELECT photos.* FROM photos JOIN shortcut_photos ON photos.id=shortcut_photos.photo_id WHERE shortcut_photos.item_id=? AND digest=?', (item_id, photo_digest)).fetchone()
                     if existing:
                         return 200, photo_item(existing), []
                     path = f'/api/items/{item_id}/photos'
-                    authenticated = True
                 else:
                     return 404, {'error': '快捷指令仅可导入 GPX 和照片'}, []
             if path == '/api/session':
-                return (200 if authenticated else 401), {'authenticated': bool(authenticated)}, []
+                if not user:
+                    return 401, {'authenticated': False}, []
+                return 200, {'authenticated': True, 'user': users.describe(db, user)}, []
             if path == '/api/logout' and method == 'POST':
                 db.execute('DELETE FROM sessions WHERE token=?', (digest,))
                 return 200, {'ok': True}, [self.cookie('', 0)]
-            if not authenticated:
+            if not user and not share_prefix:
                 if path in ('/', '/login.html', '/style.css') and method == 'GET':
                     return self.static('login.html' if path == '/' else path[1:])
                 return 401, {'error': '请先登录'}, []
+            if path == '/api/users' or re.fullmatch(r'/api/users/\d+', path):
+                if not user['manage_users']:
+                    raise users.AccessDenied('没有用户管理权限')
+                if path == '/api/users' and method == 'GET':
+                    accounts = db.execute('SELECT * FROM users ORDER BY username').fetchall()
+                    return 200, [users.describe(db, account) for account in accounts], []
+                if path == '/api/users' and method == 'POST':
+                    data = self.body(env)
+                    name, password = users.username(data.get('username')), data.get('password')
+                    if not users.valid_password(password):
+                        raise ValueError('密码须为 6～1024 位')
+                    hashed = users.password_hash(password)
+                    db.execute('BEGIN IMMEDIATE')
+                    if db.execute('SELECT 1 FROM users WHERE username=?', (name,)).fetchone():
+                        return 409, {'error': '账号已存在'}, []
+                    identifier = db.execute('INSERT INTO users(username, password_hash) VALUES(?,?)',
+                                            (name, hashed)).lastrowid
+                    account = db.execute('SELECT * FROM users WHERE id=?', (identifier,)).fetchone()
+                    return 201, users.update_permissions(db, account, data, user), []
+                if method == 'PATCH' and path != '/api/users':
+                    identifier = int(path.rsplit('/', 1)[-1])
+                    if not 0 < identifier < 2**63:
+                        raise LookupError('账号不存在')
+                    data = self.body(env)
+                    db.execute('BEGIN IMMEDIATE')
+                    account = db.execute('SELECT * FROM users WHERE id=?', (identifier,)).fetchone()
+                    if not account:
+                        raise LookupError('账号不存在')
+                    if identifier in (users.ADMIN_ID, user['id']) or (
+                            account['manage_users'] and user['id'] != users.ADMIN_ID):
+                        raise users.AccessDenied('此账号的权限不可修改')
+                    return 200, users.update_permissions(db, account, data, user), []
+                return 405, {'error': '不支持的方法'}, []
+            if path in ('/photo-sync.html', '/js/photo-sync.js') and user['id'] != users.ADMIN_ID:
+                raise users.AccessDenied('只有管理员可以访问服务器照片备份')
             if path == '/api/settings/shortcut-token':
                 if method == 'POST':
+                    if not (user['add_route'] or user['add_record']):
+                        raise users.AccessDenied('没有新增路线或记录的权限')
                     upload_token = secrets.token_urlsafe(32)
-                    db.execute('INSERT OR REPLACE INTO shortcut_token VALUES(1,?)', (self.digest(upload_token),))
+                    db.execute('INSERT OR REPLACE INTO shortcut_token VALUES(?,?)', (user['id'], self.digest(upload_token)))
                     return 200, {'token': upload_token}, []
                 if method == 'DELETE':
-                    db.execute('DELETE FROM shortcut_token')
+                    db.execute('DELETE FROM shortcut_token WHERE user_id=?', (user['id'],))
                     return 200, {'ok': True}, []
             if path == '/api/settings/shortcut' and method == 'GET':
                 gpx_avail = (ROOT / 'shortcuts/hiking-gpx.shortcut').is_file()
@@ -293,6 +397,8 @@ class App:
                 return 200, shortcut.read_bytes(), [('Content-Type', 'application/octet-stream'),
                     ('Content-Disposition', f'attachment; filename="{shortcut.name}"')]
             if path == '/api/settings/storage' and method == 'GET':
+                if user['id'] != users.ADMIN_ID:
+                    raise users.AccessDenied('只有管理员可以查看服务器存储')
                 directory = Path(self.database).parent
                 def usage(folder):
                     sizes = []
@@ -338,17 +444,19 @@ class App:
                         'tiles': [f'{share_prefix}/api/tiles/tianditu/{layer}/{{z}}/{{x}}/{{y}}'],
                         'attribution': '<a href="https://www.tianditu.gov.cn/">天地图</a> © 国家地理信息公共服务平台'}
                 return 200, {'sources': sources}, []
+            item_ref = re.match(r'/api/items/(\d+)(?:/|$)', path)
+            if item_ref and not share_prefix:
+                require_item(db, user, int(item_ref.group(1)), write=method != 'GET')
             if path == '/api/items':
                 if method == 'GET':
-                    rows = db.execute('''
-                        SELECT items.*, item_locations.location
-                        FROM items
-                        LEFT JOIN item_locations ON items.id = item_locations.item_id
-                        ORDER BY items.id DESC
-                    ''').fetchall()
+                    scope, params = users.item_visibility(user)
+                    rows = db.execute(f'{ITEMS_QUERY} WHERE {scope} ORDER BY items.id DESC', params).fetchall()
+                    visible_routes = {row['id'] for row in rows if row['kind'] == 'route'}
                     summaries = []
                     for row in rows:
                         entry = dict(row)
+                        if entry['route_id'] not in visible_routes:
+                            entry['route_id'] = None
                         track_data = json.loads(entry.pop('track'))
                         loc = entry.get('location')
                         if not loc and self.tianditu_key:
@@ -359,27 +467,34 @@ class App:
                     return 200, summaries, []
                 if method == 'POST':
                     data = self.body(env)
+                    kind = data.get('kind')
+                    if kind not in ('route', 'record'):
+                        raise ValueError('请选择路线或记录')
+                    if not user[f'add_{kind}']:
+                        raise users.AccessDenied('没有新增此类条目的权限')
                     auto_route = bool(data.pop('auto_route', False))
                     db.execute('BEGIN IMMEDIATE')
-                    if data.get('kind') == 'record' and auto_route and not data.get('route_id'):
-                        route_id = ensure_route_for_record(db, data.get('name', ''), data.get('track'))
-                        data['route_id'] = route_id
-                    identifier = save(db, data)
+                    check_parent(db, user, data.get('route_id'))
+                    if kind == 'record' and user['add_route'] and auto_route and data.get('route_id') is None:
+                        data['route_id'] = ensure_route_for_record(db, data.get('name', ''), data.get('track'), user['id'])
+                    identifier = save(db, data, owner_id=user['id'])
                     if self.tianditu_key:
                         self.resolve_item_location(db, identifier, data.get('track'))
-                    created_row = db.execute('''
-                        SELECT items.*, item_locations.location
-                        FROM items
-                        LEFT JOIN item_locations ON items.id = item_locations.item_id
-                        WHERE items.id=?
-                    ''', (identifier,)).fetchone()
-                    return 201, item(created_row), []
+                    created_row = db.execute(ITEMS_QUERY + ' WHERE items.id=?', (identifier,)).fetchone()
+                    return 201, item_response(db, user, created_row), []
             photo_match = re.fullmatch(r'/api/photos/(\d+)(/live|/original)?', path)
             if photo_match:
                 photo_id = int(photo_match.group(1))
+                if not 0 < photo_id < 2**63:
+                    raise LookupError('照片不存在')
                 row = db.execute('SELECT * FROM photos WHERE id=?', (photo_id,)).fetchone()
                 if not row:
                     raise LookupError('照片不存在')
+                if not share_prefix:
+                    try:
+                        require_item(db, user, row['item_id'], write=method != 'GET')
+                    except LookupError:
+                        raise LookupError('照片不存在') from None
                 if photo_match.group(2) == '/original':
                     if method != 'GET':
                         return 405, {'error': '不支持的方法'}, []
@@ -427,7 +542,7 @@ class App:
                     if not p.is_file():
                         raise LookupError('照片文件不存在')
                     content_type = mimetypes.guess_type(row['filename'])[0] or 'image/jpeg'
-                    return 200, p.read_bytes(), [('Content-Type', content_type), ('Cache-Control', 'public, max-age=31536000, immutable')]
+                    return 200, p.read_bytes(), [('Content-Type', content_type)]
                 if method == 'DELETE':
                     p = Path(row['file_path'])
                     if p.is_file():
@@ -440,6 +555,8 @@ class App:
 
             sync_match = re.fullmatch(r'/api/items/(\d+)/photo-sync/(scan|preview|import)', path)
             if sync_match:
+                if user['id'] != users.ADMIN_ID:
+                    raise users.AccessDenied('只有管理员可以访问服务器照片备份')
                 item_id, action = int(sync_match.group(1)), sync_match.group(2)
                 track = photo_sync.record_track(db, item_id)
                 if action == 'scan' and method == 'POST':
@@ -607,16 +724,11 @@ class App:
             item_match = re.fullmatch(r'/api/items/(\d+)', path)
             if item_match:
                 identifier = int(item_match.group(1))
-                row = db.execute('''
-                    SELECT items.*, item_locations.location
-                    FROM items
-                    LEFT JOIN item_locations ON items.id = item_locations.item_id
-                    WHERE items.id=?
-                ''', (identifier,)).fetchone()
+                row = db.execute(ITEMS_QUERY + ' WHERE items.id=?', (identifier,)).fetchone()
                 if not row:
                     raise LookupError('条目不存在')
                 if method == 'GET':
-                    res = item(row)
+                    res = item_response(db, user, row)
                     if not res.get('location') and self.tianditu_key:
                         res['location'] = self.resolve_item_location(db, identifier, res['track']) or ''
                         res['track']['location'] = res['location']
@@ -624,17 +736,13 @@ class App:
                 if method == 'PATCH':
                     patch_body = self.body(env)
                     db.execute('BEGIN IMMEDIATE')
+                    check_parent(db, user, patch_body.get('route_id'))
                     save(db, patch_body, identifier)
                     if 'track' in patch_body and self.tianditu_key:
                         db.execute('DELETE FROM item_locations WHERE item_id=?', (identifier,))
                         self.resolve_item_location(db, identifier, patch_body['track'])
-                    updated_row = db.execute('''
-                        SELECT items.*, item_locations.location
-                        FROM items
-                        LEFT JOIN item_locations ON items.id = item_locations.item_id
-                        WHERE items.id=?
-                    ''', (identifier,)).fetchone()
-                    return 200, item(updated_row), []
+                    updated_row = db.execute(ITEMS_QUERY + ' WHERE items.id=?', (identifier,)).fetchone()
+                    return 200, item_response(db, user, updated_row), []
                 if method == 'DELETE':
                     db.execute('DELETE FROM items WHERE id=?', (identifier,))
                     db.execute('DELETE FROM item_locations WHERE item_id=?', (identifier,))
@@ -647,8 +755,11 @@ class App:
         return 404, {'error': '页面不存在'}, []
 
     def digest(self, token):
-        # Changing the password invalidates existing sessions on restart.
-        return hmac.new(self.password, token.encode(), hashlib.sha256).hexdigest()
+        return hmac.new(self.signing_key, token.encode(), hashlib.sha256).hexdigest()
+
+    def token_digests(self, token):
+        legacy = hmac.new(self.legacy_key, token.encode(), hashlib.sha256).hexdigest() if self.legacy_key else None
+        return self.digest(token), legacy
 
     def static(self, name):
         allowed = {'index.html', 'login.html', 'style.css', 'credits.html', 'settings.html', 'js/settings.js',
@@ -673,8 +784,9 @@ class Server(ThreadingMixIn, WSGIServer):
 def main():
     os.umask(0o077)
     values = config()
-    app = App(ROOT / 'data/hiking.sqlite3', values['HIKING_PASSWORD'], values.get('COOKIE_SECURE') == '1',
-              values.get('TIANDITU_KEY', ''), photo_source=values['PHOTO_SOURCE'])
+    app = App(ROOT / 'data/hiking.sqlite3', values['HIKING_ADMIN_PASSWORD'], values.get('COOKIE_SECURE') == '1',
+              values.get('TIANDITU_KEY', ''), photo_source=values['PHOTO_SOURCE'],
+              legacy_password=values.get('HIKING_PASSWORD'))
     with make_server(values.get('HOST', '0.0.0.0'), int(values.get('PORT', '8010')), app, server_class=Server) as http:
         print(f'Hiking listening on {http.server_address}', flush=True)
         http.serve_forever()

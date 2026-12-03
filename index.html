@@ -4,20 +4,20 @@
 <header class="header">
   <div id="header-library" class="header-default">
     <a class="brand" href="./">Hiking</a><span class="header-spacer"></span>
-    <a id="system-settings" href="settings.html">系统设置</a><a href="credits.html" target="_blank" rel="noreferrer">数据来源</a><button id="logout" class="quiet">退出登录</button>
+    <span id="current-account" class="account-name hint" hidden></span><a id="system-settings" href="settings.html" hidden>系统设置</a><a href="credits.html" target="_blank" rel="noreferrer">数据来源</a><button id="logout" class="quiet">退出登录</button>
   </div>
   <div id="header-detail" class="header-detail" hidden>
     <div class="header-detail-main">
       <button id="back-library" class="quiet">← 路线库</button>
       <div class="detail-title"><h1 id="route-name" tabindex="-1">请选择路线</h1><span id="route-location" class="route-location" hidden></span></div>
     </div>
-    <div class="actions"><button id="parent-route" class="quiet" hidden>所属路线</button><button id="open-edit">编辑</button><button id="export-item">导出 GPX</button><button id="open-poster" aria-haspopup="dialog" hidden>海报</button><button id="open-share" class="primary">分享</button></div>
+    <div class="actions"><button id="parent-route" class="quiet" hidden>所属路线</button><button id="open-edit" hidden>编辑</button><button id="export-item">导出 GPX</button><button id="open-poster" aria-haspopup="dialog" hidden>海报</button><button id="open-share" class="primary" hidden>分享</button></div>
   </div>
 </header>
 <main>
 <p id="share-status" class="hint" role="status" hidden></p>
 <section id="library-view" aria-label="路线库">
-  <div class="page-heading"><h1>路线库</h1><button id="open-import" class="primary">导入文件</button></div>
+  <div class="page-heading"><h1>路线库</h1><button id="open-import" class="primary" hidden>导入文件</button></div>
   <div id="library-summary" class="library-summary"></div>
   <div class="library-navigation">
     <div class="library-tabs" role="group" aria-label="内容类型"><button id="routes-tab" class="active" aria-pressed="true">路线</button><button id="records-tab" aria-pressed="false">记录</button><button id="map-tab" aria-pressed="false">地图</button></div>
@@ -100,7 +100,7 @@
     </div>
     <div id="detail-body" class="detail-body">
     <div class="route-overview">
-      <div class="route-title-group"><span id="overview-location" class="route-location" hidden></span></div>
+      <div class="route-title-group"><span id="overview-location" class="route-location" hidden></span><span id="route-owner" class="hint account-name" hidden></span></div>
       <div class="stats key-stats">
         <div><span>路线距离</span><strong id="stat-distance">—</strong></div><div><span>累计爬升</span><strong id="stat-ascent">—</strong></div>
         <div><span>记录时长</span><strong id="stat-duration">—</strong></div><div><span>天数</span><strong id="stat-days">—</strong></div>
@@ -121,7 +121,7 @@
         <div id="elevation-actions" class="elevation-actions"><button id="sample-elevation">补全缺失海拔</button><p class="hint" id="elevation-note"></p></div>
       </div>
       <section class="photos-panel" id="photos-section">
-        <div class="photos-heading"><h2>沿途照片 <span id="photos-count" class="badge">0</span></h2><div class="photo-actions"><a id="open-photo-sync" class="button-link" hidden>同步备份照片</a><label for="photo-file-input" class="photo-upload-label">上传照片</label><input id="photo-file-input" type="file" multiple accept="image/*" class="sr-only"></div></div>
+        <div class="photos-heading"><h2>沿途照片 <span id="photos-count" class="badge">0</span></h2><div id="photo-actions" class="photo-actions" hidden><a id="open-photo-sync" class="button-link" hidden>同步备份照片</a><label for="photo-file-input" class="photo-upload-label">上传照片</label><input id="photo-file-input" type="file" multiple accept="image/*" class="sr-only"></div></div>
         <div id="photo-upload-status" class="hint" role="status" hidden></div><div id="photos-list" class="photos-grid"></div>
       </section>
     </div>

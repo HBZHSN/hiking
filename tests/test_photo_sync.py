@@ -38,7 +38,7 @@ class PhotoSyncTests(unittest.TestCase):
         self.album.mkdir()
         self.app = App(self.root / 'test.sqlite3', 'test-password', photo_source=self.album)
         self.cookie = ''
-        self.request('/api/login', 'POST', {'password': 'test-password'})
+        self.request('/api/login', 'POST', {'username': 'hanxu', 'password': 'test-password'})
         start = datetime(2026, 1, 1, 2, tzinfo=timezone.utc).timestamp() * 1000
         self.track = {'system': 'WGS84', 'segments': [[
             {'lng': 119, 'lat': 30, 'time': start}, {'lng': 119.1, 'lat': 30.1, 'time': start + 3600000}]]}
